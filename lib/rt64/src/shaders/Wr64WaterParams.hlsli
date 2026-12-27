@@ -1,6 +1,7 @@
 #ifndef WR64_WATER_PARAMS_INCLUDED
 #define WR64_WATER_PARAMS_INCLUDED
 #include "shared/rt64_wr64_rt_celestial.h"
+#include "Wr64WaterDetail.hlsli"
 
 // The native raster pipeline uses dual-source blending into one attachment.
 // Wrapper entry points must preserve RasterPS's Vulkan output decorations;
@@ -35,6 +36,8 @@ cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64ActorShadowBoundsMax[4];
     float4 wr64AOOptions; // Enabled, short-ray radius, maximum attenuation, origin bias.
     float4 wr64QualityOptions; // Object/beam reflection distance, actor shadow ray count, reserved.
+    float4 wr64WaterDetailOptions; // Surface detail strength, clock in seconds, curve amount, clip z of the camera.
+    float4 wr64WaterClipUp; // Clip space change per unit of world height; used by Wr64WaterCurveGS.
 };
 
 float wr64ReflectionMaxDistance() {
@@ -43,6 +46,13 @@ float wr64ReflectionMaxDistance() {
     // settings cannot produce an invalid ray interval or unbounded traversal.
     if (!isfinite(value) || value <= 0) return 30000.0f;
     return clamp(value, 7500.0f, 30000.0f);
+}
+
+// Call before any discard or divergent branch: this takes derivatives.
+Wr64WaterDetail wr64WaterDetail(float3 worldPosition, float crest) {
+    const float footprint = max(length(ddx(worldPosition.xz)), length(ddy(worldPosition.xz)));
+    return wr64WaterDetailEvaluate(wr64Enabled != 0 ? wr64WaterDetailOptions.x : 0.0f,
+        wr64WaterDetailOptions.y, worldPosition, wr64Camera.xyz, crest, footprint);
 }
 
 uint wr64ActorShadowSampleCount() {

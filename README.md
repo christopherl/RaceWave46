@@ -42,19 +42,21 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 | **HUD placement** | Original, 16:9 and expanded placement choices. |
 | **HUD & Menu Filtering** | Original, Light and Enhanced filtering for supported original game text and HUD textures. |
 | **Field of View** | Up to 10 extra degrees for the chase camera in one-player and two-player races. |
-| **Wave Roundness** | Adjustable rounding of rendered waves, with 50% as the default. |
+| **Wave Roundness** | Adjustable rounding of rendered waves, with 50% as the default. With Direct3D 12, races draw smoothly curved waves at their original height; other cases use the previous height filter. |
 | **Window modes** | Fullscreen startup, windowed play and fullscreen toggling with F11 or Alt+Enter. |
 
 ### Water, sky, shadows and visibility
 
 | Feature | Details |
 | --- | --- |
+| **Water Detail** | Fine ripples, livelier glints and light foam in each course's own water colors. Off by default; wave shape and handling stay the same. |
 | **Water Reflections** | Original, Rasterized or Ray Traced rendering. The added methods reflect scenery and objects on the water. |
 | **Independent Sky Reflections** | A separate switch and choice of Rasterized or Ray Traced reflections for the sky and celestial effects. |
 | **Shadows** | Original, Rasterized or Ray Traced shadows, with work covering course worlds, introductions and the ending. |
 | **Contextual quality controls** | Reflection Distance appears beneath Ray Traced water; Soft Shadow Quality appears beneath Ray Traced shadows when its required water mode is active. Rasterized shadows expose Shadow Draw Distance. |
 | **Rasterized reflection strength** | Adjust the visibility of rasterized sky reflections. |
 | **Buoy Draw Distance** | Original, 1.5× and 2× visibility for checkpoint and course-boundary buoys. |
+| **Rider Detail** | Original, or Enhanced with smoothed riders and watercraft. Calculated from your own ROM when the riders load; textures and animations are unchanged. |
 | **Object Draw Distance** | Original through 3× for supported static scenery. The 3× option also extends the lettered Dolphin Park entrance. |
 | **Water Surface and Seabed Distance** | Separate controls, up to 5×, for the outer water surface and underwater floor. |
 | **Cloud coverage** | Original or Extended coverage, including the championship ending's camera angles. |
@@ -65,7 +67,7 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 | Feature | Direct3D 12 | Vulkan |
 | --- | --- | --- |
 | Original game rendering | Supported | Supported |
-| Added Rasterized water reflections, sky reflections and shadows | Supported | Unavailable |
+| Added Rasterized water reflections, sky reflections and shadows, and Water Detail | Supported | Unavailable |
 | Added Ray Traced water reflections, sky reflections and shadows | Requires compatible ray-tracing hardware | Unavailable |
 | Separate player windows | Supported | Unavailable |
 | Horizontal and vertical split screen, enhanced two-player detail and Dolphin Park Free Ride | Supported | Supported |

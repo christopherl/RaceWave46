@@ -281,6 +281,11 @@ namespace RT64 {
         bool wr64RtObjectReflectionScope = false;
         bool wr64RasterSkyScope = false;
         bool wr64RasterShadowScope = false;
+        bool wr64WaterDetailScope = false;
+        float wr64WaterDetailStrength = 0.0f;
+        float wr64WaterCurveAmount = 0.0f; // Above zero, Wave Roundness is drawn as a curved surface.
+        bool wr64WaterCurveActive = false;
+        float wr64WaterDetailSeconds = 0.0f, wr64WaterDetailDelta = 0.0f;
         // Immutable producer snapshot shared by both native race views.
         uint32_t wr64RasterShadowDistanceMode = 0;
         bool wr64RasterReflectionScope = false;

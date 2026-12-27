@@ -64,6 +64,8 @@ void controls(const Config& config, bool water, bool sky, uint32_t method, bool 
     Availability available = {true, true}) {
     require(!hidden(config, "water_reflections") && !hidden(config, "rt_sky_reflections"),
         "Independent water/sky controls were hidden");
+    require(!hidden(config, "water_detail") && disabled(config, "water_detail") == !available.d3d12,
+        "Water Detail availability does not match renderer support");
     require(disabled(config, "rt_sky_reflections") == !available.d3d12,
         "Sky toggle availability does not match renderer support");
     require(hidden(config, "sky_reflection_method") == !sky, "Sky method did not hide with Sky Reflections off");
@@ -233,6 +235,13 @@ void schema_and_combinations() {
     require(samples.min == 4 && samples.max == 16 && samples.step == 4 && samples.default_value == 16 &&
         !samples.percent && samples.precision == 0, "Shadow quality range changed");
 
+    const auto& detail = std::get<recomp::config::ConfigOptionNumber>(config.get_option("water_detail").variant);
+    require(detail.min == 0 && detail.max == 100 && detail.step == 5 && detail.default_value == 0 && detail.percent,
+        "Water Detail must default to the original water");
+    config.update_option_value("water_detail", 50.0);
+    require(RT64::getWr64RTSettings().waterDetailPercent == 50, "Water Detail did not reach the renderer");
+    config.update_option_value("water_detail", 0.0);
+    require(RT64::getWr64RTSettings().waterDetailPercent == 0, "Water Detail did not return to the original");
     const auto directory = profileDirectory / "modern";
     config.set_config_directory(directory);
     require(loadReflectionProfile(config), "Fresh profile failed to load");

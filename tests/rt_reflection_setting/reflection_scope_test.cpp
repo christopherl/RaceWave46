@@ -372,8 +372,10 @@ void independent_sky_methods() {
     };
     for (const auto &scene : scenes) for (bool objects : {false,true})
     for (bool sky : {false,true}) for (bool raster : {false,true}) for (bool ready : {false,true})
-    for (bool rasterObjects : {false,true}) for (bool rasterShadows : {false,true}) {
+    for (bool rasterObjects : {false,true}) for (bool rasterShadows : {false,true}) for (uint32_t detail : {0u, 50u}) for (bool curve : {false,true}) {
         RT64::Wr64RTSettings settings{objects, true};
+        settings.waterDetailPercent = detail;
+        settings.waterCurve = curve;
         settings.skyReflections = sky; settings.rasterSky = raster;
         settings.rasterReflections = rasterObjects;
         settings.rasterShadows = rasterShadows;
@@ -388,7 +390,9 @@ void independent_sky_methods() {
             "independent raster objects admit established one-player and all Enhanced two-player courses");
         check(actual.menu, ready && (objects || sky) && scene.menu, "live preview ownership");
         check(actual.twoPlayer, ready && scene.two &&
-            (objects || sky || rasterObjects || rasterShadows), "split-screen ownership");
+            (objects || sky || rasterObjects || rasterShadows || detail || curve), "split-screen ownership");
+        check(actual.waterDetail, eligible && !scene.menu && (detail || curve),
+            "water detail and curved waves follow the raster water scenes and leave menus native");
         check(RT64::wr64RasterSkyScope(sky && raster, scene.course, scene.players,
             scene.phase, scene.mode, scene.layout, scene.enhanced), scene.expected && sky && raster,
             "raster scene domain excludes menus and unloaded assets");

@@ -19,6 +19,7 @@
 #include "common/rt64_wr64_sun_output_trace.h"
 #include "common/rt64_wr64_motion_timing.h"
 #include "common/rt64_wr64_water_roundness.h"
+#include "common/rt64_wr64_water_detail.h"
 #include "rt64_game_frame.h"
 #include "common/rt64_wr64_frame_pacing_diagnostic.h"
 
@@ -446,7 +447,7 @@ namespace RT64 {
             for (uint32_t w : curFrame.workloads) {
                 if ((workloads[w].wr64RtReflectionScope && framebufferRenderer->wr64RTSupported) ||
                     ((workloads[w].wr64RasterSkyScope || workloads[w].wr64RasterShadowScope ||
-                        workloads[w].wr64RasterReflectionScope) && framebufferRenderer->wr64RasterSkySupported)) {
+                        workloads[w].wr64RasterReflectionScope || workloads[w].wr64WaterDetailScope) && framebufferRenderer->wr64RasterSkySupported)) {
                     wr64RTFrame = true;
                     break;
                 }
@@ -563,7 +564,7 @@ namespace RT64 {
             // normals. Raster effects do not create or bind a ray tracing scene.
             const bool wr64RTWater = (workload.wr64RtReflectionScope && framebufferRenderer->wr64RTSupported) ||
                 ((workload.wr64RasterSkyScope || workload.wr64RasterShadowScope ||
-                    workload.wr64RasterReflectionScope) && framebufferRenderer->wr64RasterSkySupported);
+                    workload.wr64RasterReflectionScope || workload.wr64WaterDetailScope) && framebufferRenderer->wr64RasterSkySupported);
             const bool processWorldVertices = prevFrame.matched || wr64RTWater;
             if (processWorldVertices) {
                 workload.resetWorldOutputBuffers();
@@ -827,6 +828,8 @@ namespace RT64 {
                     drawParams.wr64RtPresentation = true;
                     drawParams.wr64RasterReflectionPlaneY = wr64ReflectionPlaneY;
                     drawParams.wr64RasterReflectionPlaneValid = wr64ReflectionPlaneValid;
+                    drawParams.wr64WaterDetailSeconds = wr64WaterDetailSeconds(workload.wr64WaterDetailSeconds,
+                        workload.wr64WaterDetailDelta, matchedPrevFrame != nullptr ? curFrameWeight : 1.0f);
                     drawParams.fbPairIndex = f;
                     drawParams.fbWidth = nativeColorWidth;
                     drawParams.fbHeight = nativeColorHeight;
@@ -1293,7 +1296,7 @@ namespace RT64 {
                 // matching field data. This does not enable extra presentations.
                 const bool wr64RTFrameMatching = (workload.wr64RtReflectionScope && framebufferRenderer->wr64RTSupported) ||
                     ((workload.wr64RasterSkyScope || workload.wr64RasterShadowScope ||
-                        workload.wr64RasterReflectionScope) && framebufferRenderer->wr64RasterSkySupported);
+                        workload.wr64RasterReflectionScope || workload.wr64WaterDetailScope) && framebufferRenderer->wr64RasterSkySupported);
                 // Roundness updates native endpoints even without extra
                 // presentations or selected reflection/shadow passes. The
                 // captured camera scopes also admit one-player water, even

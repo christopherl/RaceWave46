@@ -6,6 +6,7 @@
 
 #include "xxHash/xxh3.h"
 
+#include "common/rt64_wr64_water_detail.h"
 #include "common/rt64_emulator_configuration.h"
 #include "common/rt64_enhancement_configuration.h"
 #include "common/rt64_timer.h"
@@ -41,6 +42,7 @@ namespace RT64 {
 
     struct State {
         std::vector<Wr64WaveDistancePacket> wr64WaveTaskPackets;
+        Wr64WaterDetailClock wr64WaterDetailClock;
         struct External {
             Application *app;
             ApplicationWindow *appWindow;

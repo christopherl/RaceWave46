@@ -326,6 +326,7 @@ namespace RT64 {
         pipelineDesc.primitiveTopology = RenderPrimitiveTopology::TRIANGLE_LIST;
         pipelineDesc.vertexShader = c.vertexShader;
         pipelineDesc.pixelShader = c.pixelShader;
+        pipelineDesc.geometryShader = c.geometryShader;
         pipelineDesc.specConstants = c.specConstants.data();
         pipelineDesc.specConstantsCount = uint32_t(c.specConstants.size());
 

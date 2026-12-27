@@ -23,23 +23,27 @@ StructuredBuffer<uint4> wr64Geometry : register(t40, space0);
 
 void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
-    float3 worldPosition : TEXCOORD1, float3 reflectionNormal : TEXCOORD2,
+    float3 worldPosition : TEXCOORD1, float4 surfaceNormalCrest : TEXCOORD2,
     bool frontFace : SV_IsFrontFace,
     WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
     WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
+    const Wr64WaterDetail detail = wr64WaterDetail(worldPosition, surfaceNormalCrest.w);
+    const float3 reflectionNormal = surfaceNormalCrest.xyz;
 #ifdef WR64_RASTER_SHADOWS
     // Evaluate geometric receiver derivatives before native discard or divergent
     // reflection traversal. Optical smoothed normals do not define this plane.
     const float3 wr64ShadowReceiverNormal = cross(ddx(worldPosition), ddy(worldPosition));
 #endif
-    if (!RasterPS(getRenderParams(), position, uv, smoothColor, flatColor,
+    if (!RasterPS(getRenderParams(), position, wr64WaterDetailTexcoord(detail, uv), smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) discard;
+    wr64WaterDetailShade(detail, pixelColor, pixelAlpha);
     float3 dx = ddx(worldPosition), dy = ddy(worldPosition);
     float3 n = cross(dx, dy);
     // One continuous normal controls the ray and Fresnel together. Retain the
     // geometric fallback for an absent/degenerate adjacency neighborhood.
     if (wr64SmoothNormals != 0 && all(isfinite(reflectionNormal)) &&
         dot(reflectionNormal, reflectionNormal) > 1e-12f) n = reflectionNormal;
+    n = wr64WaterDetailNormal(detail, n);
     float len2 = dot(n, n);
     if (wr64Enabled == 0 || len2 < 1e-12f) return;
     n *= rsqrt(len2);

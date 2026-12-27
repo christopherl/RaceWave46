@@ -21,7 +21,7 @@ static bool matching(bool scope,float strength,int targetRate=0,bool raytracing=
     bool rtScope=false,bool rtSupported=false,bool rasterScope=false,bool rasterSupported=false,
     std::array<bool,2> cameraScopes={}) {
     struct { bool wr64RtReflectionScope,wr64RasterSkyScope,wr64RasterShadowScope,
-        wr64RasterReflectionScope,wr64SplitWaterRoundnessScope;
+        wr64RasterReflectionScope,wr64SplitWaterRoundnessScope,wr64WaterDetailScope=false;
         std::array<bool,2> wr64FarWaterDistanceViewScope{};
         std::array<uint32_t,2> wr64FarWaterDistanceViewModes{};
         struct { bool valid = false; uint32_t mode = 0; } wr64WaveDistanceSnapshot; }

@@ -79,7 +79,7 @@ static void preserve(const FanDraw &before,const FanDraw &after) {
 }
 static float getWr64WaterLaplacianStrength(){return 0;}
 static void dispatch() {
-    struct W {bool wr64RtReflectionScope=false,wr64RasterSkyScope=false,wr64RasterShadowScope=false,wr64RasterReflectionScope=false,wr64SplitWaterRoundnessScope=false;std::array<bool,2>wr64FarWaterDistanceViewScope{};std::array<uint32_t,2>wr64FarWaterDistanceViewModes{};struct {bool valid=false;uint32_t mode=0;}wr64WaveDistanceSnapshot;};
+    struct W {bool wr64RtReflectionScope=false,wr64RasterSkyScope=false,wr64RasterShadowScope=false,wr64RasterReflectionScope=false,wr64WaterDetailScope=false,wr64SplitWaterRoundnessScope=false;std::array<bool,2>wr64FarWaterDistanceViewScope{};std::array<uint32_t,2>wr64FarWaterDistanceViewModes{};struct {bool valid=false;uint32_t mode=0;}wr64WaveDistanceSnapshot;};
     for(uint32_t current=0;current<6;++current)for(uint32_t previous=0;previous<6;++previous)for(uint32_t view=0;view<2;++view) {
         W workload;workload.wr64FarWaterDistanceViewModes[view]=current;
         std::vector<W>workloads(1);workloads[0].wr64FarWaterDistanceViewModes[view]=previous;

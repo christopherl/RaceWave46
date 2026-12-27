@@ -7,9 +7,10 @@
 namespace RT64 {
     class Wr64RasterSkyPipelineCache;
 
-    enum class Wr64SkyWaterMode { RasterOnly, CachedSkyWithRTObjects, RayTracedSkyOnly };
+    enum class Wr64SkyWaterMode { RasterOnly, CachedSkyWithRTObjects, RayTracedSkyOnly, NativeDetail };
 
     // D3D12 sky-method pipelines. RasterOnly needs no ray capability or AS;
+    // NativeDetail also needs no sky, and only adds Wr64WaterDetail.hlsli;
     // the two RT modes require the caller to check inline-ray support.
     // Retain native rendering until prewarm() reports the selected mode ready.
     class Wr64RasterSkyPipelines {

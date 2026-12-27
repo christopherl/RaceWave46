@@ -377,7 +377,7 @@ namespace RT64 {
     Wr64RTPrewarmStatus FramebufferRenderer::prewarmWr64RTPipelines(RenderDevice *device,
         const RenderPipelineLayout *layout, const RenderMultisampling &multisampling,
         bool nativeSky, bool worldShadows, bool motionBlur, bool objectReflections, bool cachedSky, bool rasterShadows,
-        bool rasterReflections) {
+        bool rasterReflections, bool waterDetail) {
         if ((objectReflections || nativeSky) && !wr64RTSupported) {
             objectReflections = false;
             nativeSky = false;
@@ -411,6 +411,12 @@ namespace RT64 {
             collect(wr64RasterShadowPipelines.prepare(device, layout, multisampling,
                 shaderLibrary->usesHDR, true, mode) ? wr64RasterShadowPipelines.prewarm() : Wr64RTPrewarmStatus::Failed);
         }
+        // Every other effect applies the detail inside its own water shader.
+        if (waterDetail && wr64RasterSkySupported && !objectReflections && !nativeSky && !cachedSky &&
+            !rasterShadows && !rasterReflections) {
+            collect(wr64RasterSkyPipelines.prepare(device, layout, multisampling, shaderLibrary->usesHDR, true,
+                Wr64SkyWaterMode::NativeDetail) ? wr64RasterSkyPipelines.prewarm() : Wr64RTPrewarmStatus::Failed);
+        }
         if (motionBlur) collect(wr64MotionBlur.prewarm(device, layout, multisampling, shaderLibrary->usesHDR));
         if (rasterReflections && wr64RasterSkySupported) {
             const auto sky = cachedSky ? Wr64RasterReflectionSkyMode::RasterSky :
@@ -439,6 +445,10 @@ namespace RT64 {
             rt->rasterSky = false;
             rt->traceReflections = false;
             rt->raySkyOnly = false;
+            rt->waterDetailOnly = false;
+            rt->waterClipValid = false;
+            rt->params.waterDetail = {};
+            rt->params.waterClipUp = {};
             rt->rasterShadows = false;
             rt->rasterReflections = false;
             rt->reflectionCaptureRecorded = false;
@@ -2531,13 +2541,17 @@ namespace RT64 {
             const bool rasterReflectionScope = wr64RasterSkySupported && p.curWorkload->wr64RasterReflectionScope;
             const bool rayScope = wr64RTSupported && p.curWorkload->wr64RtReflectionScope &&
                 (p.curWorkload->wr64RtObjectReflectionScope || wr64RasterSkySupported);
-            if (wr64RTBackendAllowed && p.wr64RtPresentation && (rayScope || rasterSkyScope || rasterShadowScope || rasterReflectionScope)) {
+            const bool detailScope = wr64RasterSkySupported && p.curWorkload->wr64WaterDetailScope;
+            if (wr64RTBackendAllowed && p.wr64RtPresentation && (rayScope || rasterSkyScope || rasterShadowScope || rasterReflectionScope || detailScope)) {
                 rt->scopeSeen = true;
                 rt->rasterSky = rasterSkyScope;
                 rt->traceReflections = rayScope;
                 rt->raySkyOnly = rayScope && !p.curWorkload->wr64RtObjectReflectionScope;
                 rt->rasterShadows = rasterShadowScope;
                 rt->rasterReflections = rasterReflectionScope;
+                rt->waterDetailOnly = detailScope && !rayScope && !rasterSkyScope && !rasterShadowScope && !rasterReflectionScope;
+                rt->params.waterDetail = { detailScope ? p.curWorkload->wr64WaterDetailStrength : 0.0f,
+                    p.wr64WaterDetailSeconds, detailScope ? p.curWorkload->wr64WaterCurveAmount : 0.0f, 0.0f };
                 // Use the existing water blend multiplier only for raster sky.
                 // Queued RT workloads keep their original strength even when
                 // the frontend has just switched modes or adjusted the slider.
@@ -2548,7 +2562,7 @@ namespace RT64 {
                 rt->workload = p.curWorkload->workloadId;
             }
             if (wr64RTBackendAllowed && p.wr64RtPresentation &&
-                (rayScope || rasterSkyScope || rasterShadowScope || rasterReflectionScope) &&
+                (rayScope || rasterSkyScope || rasterShadowScope || rasterReflectionScope || detailScope) &&
                 rt->framebuffer == UINT32_MAX && p.fbStorage->colorTarget && fbPair.depthWrite) {
                 for (uint32_t pi = 0; pi < fbPair.projectionCount && rt->projection == UINT32_MAX; ++pi) {
                     const auto &projection = fbPair.projections[pi];
@@ -2604,6 +2618,22 @@ namespace RT64 {
                     rt->indexCount = indexCount;
                     const auto eye = viewPositionFrom(hlslpp::inverse(drawData.modViewTransforms[rt->projection]));
                     rt->params.camera = hlslpp::float4(eye, 1.0f);
+                    if (detailScope && rt->projection < drawData.modViewProjTransforms.size() &&
+                        rt->projection < drawData.rspViewports.size()) {
+                        // RSPProcessCS, its viewport and RasterVS are linear
+                        // before the division by w. Only the screen transform
+                        // of the individual draw is left to the shader.
+                        float matrix[16];
+                        hlslpp::store(matrix, drawData.modViewProjTransforms[rt->projection]);
+                        const auto &vp = drawData.rspViewports[rt->projection];
+                        const Wr64WaterClip clip = wr64WaterClip(matrix, { float(eye.x), float(eye.y), float(eye.z) },
+                            { vp.scale.x, vp.scale.y, vp.scale.z }, { vp.translate.x, vp.translate.y, vp.translate.z },
+                            { float(fbParams.resolution.x), float(fbParams.resolution.y) });
+                        rt->params.waterClipUp = { clip.up[0], clip.up[1], clip.up[2], clip.up[3] };
+                        rt->params.waterDetail.w = clip.cameraZ;
+                        rt->waterClipValid = clip.valid;
+                        if (!clip.valid) rt->params.waterDetail.z = 0.0f;
+                    }
                     if (rasterReflectionScope && p.wr64RasterReflectionPlaneValid &&
                         rt->projection < drawData.modViewProjTransforms.size() &&
                         rt->projection < drawData.rspViewports.size()) {
@@ -5281,6 +5311,7 @@ namespace RT64 {
                 }
             }
         }
+        bool wr64WaterDrawn = false, wr64WaterCurvable = true;
         for (auto &view : wr64RTViews) {
             auto *rt = &view;
             rt->params.sceneOptions.w = 0;
@@ -5338,8 +5369,8 @@ namespace RT64 {
                         }
                     }
                 }
-                else if (!rt->rasterReflections && (rt->rasterSky || rt->raySkyOnly)) {
-                    const auto mode = rt->raySkyOnly ? Wr64SkyWaterMode::RayTracedSkyOnly :
+                else if (!rt->rasterReflections && (rt->rasterSky || rt->raySkyOnly || rt->waterDetailOnly)) {
+                    const auto mode = rt->waterDetailOnly ? Wr64SkyWaterMode::NativeDetail : rt->raySkyOnly ? Wr64SkyWaterMode::RayTracedSkyOnly :
                         rt->traceReflections ? Wr64SkyWaterMode::CachedSkyWithRTObjects : Wr64SkyWaterMode::RasterOnly;
                     rt->prepared = target && wr64RasterSkyPipelines.prepare(worker->device, rendererPipelineLayout,
                         target->multisampling, shaderLibrary->usesHDR, true, mode);
@@ -5468,7 +5499,7 @@ namespace RT64 {
                             ? wr64RasterReflectionPipelines.get(compare, om.zUpd(), coverageAdd)
                             : rt->rasterShadows
                             ? wr64RasterShadowPipelines.getWater(shadowWaterMode, compare, om.zUpd(), coverageAdd)
-                            : (rt->rasterSky || rt->raySkyOnly)
+                            : (rt->rasterSky || rt->raySkyOnly || rt->waterDetailOnly)
                             ? wr64RasterSkyPipelines.get(compare, om.zUpd(), coverageAdd)
                             : wr64RTWaterPipelines.get(compare, om.zUpd(), coverageAdd);
                         readyWaterPipelines.push_back(pipeline);
@@ -5506,6 +5537,11 @@ namespace RT64 {
                         }
                     }
                 }
+            }
+            if (rt->scopeSeen && !rt->waterDraws.empty()) {
+                wr64WaterDrawn = true;
+                wr64WaterCurvable &= rt->shadowWaterSelected && rt->params.smoothNormals != 0 &&
+                    rt->waterClipValid;
             }
             if (wr64RTDiagnosticEnabled() && (rt->scopeSeen || !rt->previousSkyState.empty())) {
                 const auto &cloud = rt->skyCaptureDiagnostic[0];
@@ -5597,6 +5633,10 @@ namespace RT64 {
                 }
             }
         }
+        // A camera that sees no water says nothing about the water shaders;
+        // keep the previous answer then.
+        if (!wr64RasterSkySupported) wr64WaterCurveReady.store(false, std::memory_order_relaxed);
+        else if (wr64WaterDrawn) wr64WaterCurveReady.store(wr64WaterCurvable, std::memory_order_relaxed);
         bool shaderViewRtEnabled = false;
         std::vector<BufferUploader::Upload> shaderUploads = {
             { renderIndicesVector.data(), { 0, renderIndicesVector.size() }, sizeof(interop::RenderIndices), RenderBufferFlag::STORAGE, { }, &renderIndicesBuffer},

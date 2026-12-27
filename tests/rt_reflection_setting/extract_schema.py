@@ -43,7 +43,9 @@ def balanced(start, opening, closing):
 
 
 registrations = []
-for method, option in (("add_enum_option", "water_reflections"),
+for method, option in (("add_number_option", "water_detail"),
+                       ("add_option_change_callback", "water_detail"),
+                       ("add_enum_option", "water_reflections"),
                        ("add_bool_option", "rt_sky_reflections"),
                        ("add_enum_option", "sky_reflection_method"),
                        ("add_number_option", "raster_sky_strength"),

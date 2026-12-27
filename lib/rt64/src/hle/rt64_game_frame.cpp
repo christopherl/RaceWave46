@@ -24,6 +24,7 @@
 #include "common/rt64_wr64_celestial_identity.h"
 #include "common/rt64_wr64_rt_view.h"
 #include "common/rt64_wr64_water_roundness.h"
+#include "common/rt64_wr64_water_detail.h"
 #include "common/rt64_wr64_far_water_distance.h"
 
 #include "rt64_game_frame.h"
@@ -6184,8 +6185,8 @@ namespace RT64 {
         // receive one identical height. Only degree-six vertices are changed;
         // the 72-vertex exterior loop is intentionally left untouched to keep
         // the accepted annulus seam and coverage construction invariant.
-        const float laplacianStrength =
-            getWr64WaterLaplacianStrength();
+        const float laplacianStrength = wr64WaterRoundness(
+            getWr64WaterLaplacianStrength(), workload.wr64WaterCurveActive).filter;
         uint32_t smoothedLogicalVertices = 0U;
         uint32_t smoothedPhysicalVertices = 0U;
         uint32_t preservedBoundaryVertices = 0U;
@@ -8223,9 +8224,11 @@ namespace RT64 {
                                 const uint64_t ownerKey = (uint64_t(indices.workloadIndex) << 32) | owner;
                                 if (owner && !roundedSplitViews.count(ownerKey)) {
                                     const auto &waterCall = waterProjection.gameCalls[callIndex];
+                                    const float filterStrength = wr64WaterRoundness(
+                                        splitRoundnessStrength, waterWorkload.wr64WaterCurveActive).filter;
                                     const auto rounded = wr64RoundNativeSplitWater(waterWorkload.drawData,
                                         waterCall.meshDesc.faceIndicesStart, waterCall.callDesc.triangleCount,
-                                        waterProjection.transformsIndex, owner, splitRoundnessStrength);
+                                        waterProjection.transformsIndex, owner, filterStrength);
                                     if (rounded.applied) {
                                         roundedSplitViews.insert(ownerKey);
                                         workloadsModified[indices.workloadIndex].position = true;

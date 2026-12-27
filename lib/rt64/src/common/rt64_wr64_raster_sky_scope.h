@@ -26,6 +26,7 @@ namespace RT64 {
         bool rayScene = false, objects = false, raySky = false, rasterSky = false;
         bool rasterScene = false;
         bool menu = false, twoPlayer = false;
+        bool waterDetail = false;
     };
 
     inline constexpr Wr64WaterEffectScopes wr64WaterEffectScopes(const Wr64RTSettings &settings,
@@ -41,9 +42,13 @@ namespace RT64 {
         result.menu = wr64RTMenuReflectionScope(selected, course, players, phase, mode, menuLayout);
         const bool legacyTwoPlayer = wr64RTTwoPlayerReflectionScope(selected,
             course, players, phase, mode, loadedEnhanced);
+        const bool detail = settings.waterDetailPercent != 0 || settings.waterCurve;
         result.twoPlayer = legacyTwoPlayer || wr64RasterTwoPlayerScope(
-            settings.rasterReflections || settings.rasterShadows,
+            settings.rasterReflections || settings.rasterShadows || detail,
             course, players, phase, mode, loadedEnhanced);
+        // The same scenes as the raster water effects. Menu previews stay native.
+        result.waterDetail = wr64RTReflectionScope(detail, course, players, phase, mode) ||
+            wr64RasterTwoPlayerScope(detail, course, players, phase, mode, loadedEnhanced);
         const bool eligible = scene || result.menu || legacyTwoPlayer;
         result.objects = eligible && settings.reflections;
         result.raySky = eligible && settings.skyReflections && !settings.rasterSky;

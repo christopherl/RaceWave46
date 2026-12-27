@@ -11,9 +11,12 @@
 #include "plume_d3d12.h"
 #include "shaders/FullScreenVS.hlsl.dxil.h"
 #include "shaders/Wr64WaterReflectionVS.hlsl.dxil.h"
+#include "shaders/Wr64WaterCurveGS.hlsl.dxil.h"
 #include "shaders/Wr64RasterSkyCapturePS.hlsl.dxil.h"
 #include "shaders/Wr64RasterSkyWaterPS.hlsl.dxil.h"
 #include "shaders/Wr64RasterSkyWaterPSMS.hlsl.dxil.h"
+#include "shaders/Wr64WaterDetailPS.hlsl.dxil.h"
+#include "shaders/Wr64WaterDetailPSMS.hlsl.dxil.h"
 #include "shaders/Wr64CachedSkyRTObjectsPS.hlsl.dxil.h"
 #include "shaders/Wr64CachedSkyRTObjectsPSMS.hlsl.dxil.h"
 #include "shaders/Wr64RayTracedSkyOnlyPS.hlsl.dxil.h"
@@ -31,7 +34,7 @@ namespace RT64 {
             Wr64SkyWaterMode mode = Wr64SkyWaterMode::RasterOnly;
             bool hdr = false, shadersAttempted = false;
             // Only this cache's single worker accesses shader initialization.
-            std::unique_ptr<RenderShader> waterVS, waterPS, captureVS, capturePS;
+            std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, captureVS, capturePS;
         };
         struct Result { std::unique_ptr<RenderPipeline> pipeline; };
         bool async_ = true, capacityReported_ = false;
@@ -47,15 +50,22 @@ namespace RT64 {
             return true;
         }
 
+        // Only these modes sample a captured sky, built by variant 8.
+        static bool usesCapture(Wr64SkyWaterMode mode) {
+            return mode == Wr64SkyWaterMode::RasterOnly || mode == Wr64SkyWaterMode::CachedSkyWithRTObjects;
+        }
+
         static bool prepareShaders(Configuration &config) {
-            const bool cachedSky = config.mode != Wr64SkyWaterMode::RayTracedSkyOnly;
+            const bool cachedSky = usesCapture(config.mode);
             if (config.shadersAttempted)
-                return config.waterVS && config.waterPS && (!cachedSky || (config.captureVS && config.capturePS));
+                return config.waterVS && config.waterGS && config.waterPS && (!cachedSky || (config.captureVS && config.capturePS));
             config.shadersAttempted = true;
 #ifdef _WIN32
             const bool ms = config.samples.sampleCount > 1;
             config.waterVS = config.device->createShader(Wr64WaterReflectionVSBlobDXIL,
                 sizeof(Wr64WaterReflectionVSBlobDXIL), "VSMain", RenderShaderFormat::DXIL);
+            config.waterGS = config.device->createShader(Wr64WaterCurveGSBlobDXIL,
+                sizeof(Wr64WaterCurveGSBlobDXIL), "GSMain", RenderShaderFormat::DXIL);
             const void *pixel = ms ? Wr64RasterSkyWaterPSMSBlobDXIL : Wr64RasterSkyWaterPSBlobDXIL;
             size_t pixelBytes = ms ? sizeof(Wr64RasterSkyWaterPSMSBlobDXIL) : sizeof(Wr64RasterSkyWaterPSBlobDXIL);
             if (config.mode == Wr64SkyWaterMode::CachedSkyWithRTObjects) {
@@ -66,6 +76,10 @@ namespace RT64 {
                 pixel = ms ? Wr64RayTracedSkyOnlyPSMSBlobDXIL : Wr64RayTracedSkyOnlyPSBlobDXIL;
                 pixelBytes = ms ? sizeof(Wr64RayTracedSkyOnlyPSMSBlobDXIL) : sizeof(Wr64RayTracedSkyOnlyPSBlobDXIL);
             }
+            else if (config.mode == Wr64SkyWaterMode::NativeDetail) {
+                pixel = ms ? Wr64WaterDetailPSMSBlobDXIL : Wr64WaterDetailPSBlobDXIL;
+                pixelBytes = ms ? sizeof(Wr64WaterDetailPSMSBlobDXIL) : sizeof(Wr64WaterDetailPSBlobDXIL);
+            }
             config.waterPS = config.device->createShader(pixel, pixelBytes, "PSMain", RenderShaderFormat::DXIL);
             if (cachedSky) {
                 config.captureVS = config.device->createShader(FullScreenVSBlobDXIL,
@@ -73,7 +87,7 @@ namespace RT64 {
                 config.capturePS = config.device->createShader(Wr64RasterSkyCapturePSBlobDXIL,
                     sizeof(Wr64RasterSkyCapturePSBlobDXIL), "PSMain", RenderShaderFormat::DXIL);
             }
-            return config.waterVS && config.waterPS && (!cachedSky || (config.captureVS && config.capturePS));
+            return config.waterVS && config.waterGS && config.waterPS && (!cachedSky || (config.captureVS && config.capturePS));
 #else
             return false;
 #endif
@@ -81,7 +95,7 @@ namespace RT64 {
 
         const Result *request(uint32_t variant) {
             if (!selected_ || variant >= KeysPerConfiguration) return nullptr;
-            if (variant == 8 && selected_->mode == Wr64SkyWaterMode::RayTracedSkyOnly) return nullptr;
+            if (variant == 8 && !usesCapture(selected_->mode)) return nullptr;
             auto config = selected_;
             return builds_.get(config->slot * KeysPerConfiguration + variant, [config, variant] {
                 const auto begin = std::chrono::steady_clock::now();
@@ -108,6 +122,7 @@ namespace RT64 {
                             PipelineCreation c{};
                             c.device = config->device; c.pipelineLayout = config->layout;
                             c.vertexShader = config->waterVS.get(); c.pixelShader = config->waterPS.get();
+                            c.geometryShader = config->waterGS.get();
                             c.alphaBlend = true; c.culling = false; c.NoN = true;
                             c.zCmp = (variant & 1) != 0; c.zUpd = (variant & 2) != 0;
                             c.cvgAdd = (variant & 4) != 0; c.usesHDR = config->hdr;
@@ -141,7 +156,7 @@ namespace RT64 {
 #else
             if (!device || !layout) return false;
             if (mode != Wr64SkyWaterMode::RasterOnly && mode != Wr64SkyWaterMode::CachedSkyWithRTObjects &&
-                mode != Wr64SkyWaterMode::RayTracedSkyOnly) return false;
+                mode != Wr64SkyWaterMode::RayTracedSkyOnly && mode != Wr64SkyWaterMode::NativeDetail) return false;
             async_ = async;
             for (const auto &config : configurations_) {
                 if (config->device == device && config->layout == layout && config->hdr == hdr && config->mode == mode &&
@@ -162,7 +177,7 @@ namespace RT64 {
                 configurations_.push_back(config);
                 selected_ = std::move(config);
             }
-            const bool captureReady = mode == Wr64SkyWaterMode::RayTracedSkyOnly || request(8) != nullptr;
+            const bool captureReady = !usesCapture(mode) || request(8) != nullptr;
             if (async_) return true;
             bool ready = captureReady;
             for (uint32_t i = 0; i < 8; ++i) ready = (request(i) != nullptr) && ready;
@@ -178,7 +193,7 @@ namespace RT64 {
             const bool previousAsync = async_;
             async_ = true;
             bool pending = false, failed = false;
-            const uint32_t count = selected_->mode == Wr64SkyWaterMode::RayTracedSkyOnly ? 8u : 9u;
+            const uint32_t count = usesCapture(selected_->mode) ? 9u : 8u;
             for (uint32_t variant = 0; variant < count; ++variant) {
                 request(variant);
                 const auto state = builds_.state(selected_->slot * KeysPerConfiguration + variant);

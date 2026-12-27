@@ -44,6 +44,7 @@ namespace RT64 {
         const RenderPipelineLayout *pipelineLayout;
         const RenderShader *vertexShader;
         const RenderShader *pixelShader;
+        const RenderShader *geometryShader = nullptr;
         bool alphaBlend;
         bool culling;
         bool NoN;

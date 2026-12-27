@@ -293,26 +293,30 @@ bool wr64SkyColor(float3 direction, out float4 color, out Wr64SkyLookupDiagnosti
 
 void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
-    float3 worldPosition : TEXCOORD1, float3 reflectionNormal : TEXCOORD2,
+    float3 worldPosition : TEXCOORD1, float4 surfaceNormalCrest : TEXCOORD2,
     bool frontFace : SV_IsFrontFace,
     WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
     WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
+    const Wr64WaterDetail detail = wr64WaterDetail(worldPosition, surfaceNormalCrest.w);
+    const float3 reflectionNormal = surfaceNormalCrest.xyz;
 #ifdef WR64_RASTER_SHADOWS
     // Evaluate geometric receiver derivatives before native discard or divergent
     // reflection traversal. Optical smoothed normals do not define this plane.
     const float3 wr64ShadowReceiverNormal = cross(ddx(worldPosition), ddy(worldPosition));
 #endif
     Wr64SkyLookupDiagnostic skyDiagnostic = (Wr64SkyLookupDiagnostic)0;
-    if (!RasterPS(getRenderParams(), position, uv, smoothColor, flatColor,
+    if (!RasterPS(getRenderParams(), position, wr64WaterDetailTexcoord(detail, uv), smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) {
         wr64CaptureWaterPixel(position, 1, skyDiagnostic, worldPosition, 0, 0, 0, 0, 0, 0, ~0u, ~0u, 1, 0);
         discard;
     }
+    wr64WaterDetailShade(detail, pixelColor, pixelAlpha);
     float nativeWaterAlpha = pixelAlpha.a;
     float3 dx = ddx(worldPosition), dy = ddy(worldPosition);
     float3 n = cross(dx, dy);
     if (wr64SmoothNormals != 0 && all(isfinite(reflectionNormal)) &&
         dot(reflectionNormal, reflectionNormal) > 1e-12f) n = reflectionNormal;
+    n = wr64WaterDetailNormal(detail, n);
     float len2 = dot(n, n);
     if (wr64Enabled == 0 || len2 < 1e-12f) {
         wr64CaptureWaterPixel(position, 2, skyDiagnostic, worldPosition, nativeWaterAlpha, n, 0, 0, 0, 0, ~0u, ~0u, 1, pixelAlpha.a);

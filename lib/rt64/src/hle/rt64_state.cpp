@@ -8,6 +8,7 @@
 #include "wr64_forensic.h"
 
 #include <cassert>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdlib>
@@ -3026,7 +3027,9 @@ namespace RT64 {
     void State::advanceWorkload(Workload &workload, bool paused) {
         // Read game state on the producer thread; GPU workers must not inspect
         // mutable RDRAM to decide which course/camera a queued workload belongs to.
-        const auto wr64Selected = getWr64RTSettings();
+        auto wr64Selected = getWr64RTSettings();
+        const float wr64RoundnessStrength = getWr64WaterLaplacianStrength();
+        wr64Selected.waterCurve = wr64RoundnessStrength > 0.0f;
         auto wr64Word = [&](uint32_t address) {
             uint32_t value = 0;
             std::memcpy(&value, RDRAM + (address & 0x7fffff), sizeof(value));
@@ -3071,6 +3074,22 @@ namespace RT64 {
         workload.wr64RtObjectReflectionScope = wr64Scopes.objects;
         workload.wr64RasterSkyScope = wr64Scopes.rasterSky;
         workload.wr64RasterReflectionScope = wr64Scopes.rasterScene;
+        workload.wr64WaterDetailScope = wr64Scopes.waterDetail;
+        // Decided before frame matching, which skips the height filter for
+        // exactly those workloads that the renderer will draw curved.
+        workload.wr64WaterCurveActive = wr64Scopes.waterDetail && wr64Selected.waterCurve &&
+            wr64WaterCurveReady.load(std::memory_order_relaxed);
+        workload.wr64WaterCurveAmount = wr64WaterRoundness(wr64RoundnessStrength, workload.wr64WaterCurveActive).curve;
+        workload.wr64WaterDetailStrength = wr64Scopes.waterDetail ? float(wr64Selected.waterDetailPercent) / 100.0f : 0.0f;
+        if (wr64Scopes.waterDetail) {
+            // 801CE648 is zero while a race is paused, but also in scenes
+            // without a pause menu; there the moving waves drive the clock.
+            const auto step = wr64WaterDetailClock.advance(
+                Wr64WaterDetailClock::waves(RDRAM, size_t(RDRAMSize) + 1), wr64Word(0x801CE648) != 0,
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            workload.wr64WaterDetailSeconds = step.seconds;
+            workload.wr64WaterDetailDelta = step.delta;
+        }
         const auto wr64ReflectionDatum = workload.wr64RasterReflectionScope
             ? wr64ReadPlanarWaterDatum(RDRAM, size_t(RDRAMSize) + 1, wr64Course, wr64Players,
                 wr64Scopes.twoPlayer)

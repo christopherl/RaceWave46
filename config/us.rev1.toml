@@ -60,6 +60,7 @@ hook = [
     { func = "func_800ADF90", before_vram = 0x800ADF90, text = "{ extern uint32_t wr64_sunny_animals_replay(uint8_t*, recomp_context*); if (wr64_sunny_animals_replay(rdram, ctx)) return; }" },
     { func = "func_800ADF90", before_vram = 0x800ADFD0, text = "{ extern void wr64_sunny_animals_capture_begin(uint8_t*, recomp_context*); wr64_sunny_animals_capture_begin(rdram, ctx); }" },
     { func = "func_800ADF90", before_vram = 0x800AE1F4, text = "{ extern void wr64_sunny_animals_capture_end(uint8_t*, recomp_context*); wr64_sunny_animals_capture_end(rdram, ctx); }" },
+    { func = "func_80095CE8", before_vram = 0x80096018, text = "{ extern void wr64_rider_detail_loaded(uint8_t*, uint32_t, uint32_t); wr64_rider_detail_loaded(rdram, (uint32_t)MEM_W(0X70, ctx->r29), (uint32_t)ctx->r23 >> 2); }" },
     { func = "unk_game_load", before_vram = 0x80095174, text = "{ extern void wr64_sunny_detail_begin_load(uint8_t*); wr64_sunny_detail_begin_load(rdram); }" },
     { func = "func_80095A28", before_vram = 0x80095A28, text = "{ extern uint32_t wr64_sunny_detail_assets(uint8_t*, uint32_t); ctx->r4 = S32(wr64_sunny_detail_assets(rdram, (uint32_t)ctx->r4)); }" },
     { func = "func_80095A28", before_vram = 0x80095B90, text = "{ extern uint32_t wr64_sunny_detail_shape_span(uint8_t*, uint32_t, uint32_t); ctx->r30 = S32(wr64_sunny_detail_shape_span(rdram, (uint32_t)ctx->r18, (uint32_t)ctx->r30)); }" },

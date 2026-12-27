@@ -27,6 +27,12 @@ namespace RT64 {
         wr64RtObjectReflectionScope = false;
         wr64RasterSkyScope = false;
         wr64RasterShadowScope = false;
+        wr64WaterDetailScope = false;
+        wr64WaterDetailStrength = 0.0f;
+        wr64WaterCurveAmount = 0.0f;
+        wr64WaterCurveActive = false;
+        wr64WaterDetailSeconds = 0.0f;
+        wr64WaterDetailDelta = 0.0f;
         wr64RasterShadowDistanceMode = 0;
         wr64RasterReflectionScope = false;
         wr64RasterReflectionPlaneY = 0.0f;

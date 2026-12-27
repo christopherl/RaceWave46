@@ -21,6 +21,7 @@
 #include "plume_d3d12.h"
 #include "common/rt64_wr64_diagnostic_sky_shader.h"
 #include "shaders/Wr64WaterReflectionVS.hlsl.dxil.h"
+#include "shaders/Wr64WaterCurveGS.hlsl.dxil.h"
 #include "shaders/Wr64WaterReflectionPS.hlsl.dxil.h"
 #include "shaders/Wr64WaterReflectionPSMS.hlsl.dxil.h"
 #include "shaders/Wr64WaterSkyReflectionPS.hlsl.dxil.h"
@@ -44,6 +45,7 @@ namespace RT64 {
             // Accessed only by this cache's single build worker.
             bool shadersAttempted = false;
             std::unique_ptr<RenderShader> vertex, pixel;
+            std::unique_ptr<RenderShader> geometry; // Direct3D 12 water only.
         };
         struct Result { std::unique_ptr<RenderPipeline> pipeline; };
         bool world_ = false, async_ = false, capacityReported_ = false;
@@ -61,7 +63,8 @@ namespace RT64 {
         }
 
         static bool prepareShaders(Configuration &config, bool world) {
-            if (config.shadersAttempted) return config.vertex && config.pixel;
+            if (config.shadersAttempted) return config.vertex && config.pixel &&
+                (world || config.shaderFormat != RenderShaderFormat::DXIL || config.geometry);
             config.shadersAttempted = true;
             const bool ms = config.multisampling.sampleCount > 1;
 #ifdef RT64_WR64_VULKAN_RT
@@ -95,7 +98,9 @@ namespace RT64 {
             }
             config.vertex = config.device->createShader(vsBlob, vsSize, "VSMain", RenderShaderFormat::DXIL);
             config.pixel = config.device->createShader(psBlob, psSize, "PSMain", RenderShaderFormat::DXIL);
-            return config.vertex && config.pixel;
+            if (!world) config.geometry = config.device->createShader(Wr64WaterCurveGSBlobDXIL,
+                sizeof(Wr64WaterCurveGSBlobDXIL), "GSMain", RenderShaderFormat::DXIL);
+            return config.vertex && config.pixel && (world || config.geometry);
 #else
             return false;
 #endif
@@ -120,6 +125,7 @@ namespace RT64 {
                             PipelineCreation c{};
                             c.device = config->device; c.pipelineLayout = config->layout;
                             c.vertexShader = config->vertex.get(); c.pixelShader = config->pixel.get();
+                            c.geometryShader = config->geometry.get();
                             c.alphaBlend = world ? (variant & 32) != 0 : true;
                             c.culling = world && (variant & 8) != 0;
                             c.NoN = !world || (variant & 16) != 0;

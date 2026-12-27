@@ -512,7 +512,8 @@ private:
         const bool rayObjects = selected.reflections && renderer->wr64RTSupported;
         const bool rasterShadows = selected.rasterShadows && renderer->wr64RasterSkySupported;
         const bool rasterReflections = selected.rasterReflections && renderer->wr64RasterSkySupported;
-        if (!cachedSky && !raySky && !rayObjects && !rasterShadows && !rasterReflections) {
+        const bool waterDetail = selected.waterDetailPercent != 0 && renderer->wr64RasterSkySupported;
+        if (!cachedSky && !raySky && !rayObjects && !rasterShadows && !rasterReflections && !waterDetail) {
             gate.publish(State::Bypassed);
             RT64::wr64RTDiagnostic("startup-prewarm", "state=bypassed");
             return;
@@ -525,7 +526,7 @@ private:
             app->userConfig.msaaSampleCount(), app->device->getCapabilities().sampleLocations);
         const auto status = app->workloadQueue->framebufferRenderer->prewarmWr64RTPipelines(
             app->device.get(), app->rasterShaderCache->shaderUber->pipelineLayout.get(), multisampling,
-            raySky, selected.shadows && rayObjects, false, rayObjects, cachedSky, rasterShadows, rasterReflections);
+            raySky, selected.shadows && rayObjects, false, rayObjects, cachedSky, rasterShadows, rasterReflections, waterDetail);
         if (status != RT64::Wr64RTPrewarmStatus::Pending) {
             const bool ready = status == RT64::Wr64RTPrewarmStatus::Ready;
             gate.publish(ready ? State::Ready : State::Failed);

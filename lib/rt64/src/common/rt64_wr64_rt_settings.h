@@ -16,6 +16,8 @@ namespace RT64 {
         bool rasterShadows = false;
         bool rasterReflections = false;
         uint32_t rasterShadowDistanceMode = 0u;
+        uint32_t waterDetailPercent = 0u; // Zero keeps the native water surface.
+        bool waterCurve = false; // Wave Roundness above zero; filled in by the workload producer.
     };
 
     // One snapshot is consumed at workload setup and startup preparation. UI
@@ -39,6 +41,9 @@ namespace RT64 {
         inline constexpr uint32_t RasterSkyStrengthMask = 255u << RasterSkyStrengthShift;
         inline std::atomic_uint32_t value{Shadows | RasterSky | (100u << ReflectionDistanceShift) |
             (16u << ShadowSamplesShift) | (100u << RasterSkyStrengthShift)};
+
+        // The packed word above is full, and this choice stands on its own.
+        inline std::atomic_uint32_t waterDetail{0u};
 
         inline void setField(uint32_t mask, uint32_t selected) {
             uint32_t previous = value.load(std::memory_order_relaxed);
@@ -104,6 +109,12 @@ namespace RT64 {
             selected << Wr64RTSettingsDetail::RasterSkyStrengthShift);
     }
 
+    inline void setWr64WaterDetail(double percent) {
+        // Unlike the quality settings, an invalid request means native water.
+        Wr64RTSettingsDetail::waterDetail.store(std::isfinite(percent)
+            ? Wr64RTSettingsDetail::quantize(percent, 0u, 100u, 5u) : 0u, std::memory_order_relaxed);
+    }
+
     inline Wr64RTSettings getWr64RTSettings() {
         const uint32_t selected = Wr64RTSettingsDetail::value.load(std::memory_order_relaxed);
         return { (selected & Wr64RTSettingsDetail::Reflections) != 0,
@@ -115,7 +126,8 @@ namespace RT64 {
             (selected & Wr64RTSettingsDetail::RasterSkyStrengthMask) >> Wr64RTSettingsDetail::RasterSkyStrengthShift,
             (selected & Wr64RTSettingsDetail::RasterShadows) != 0,
             (selected & Wr64RTSettingsDetail::RasterReflections) != 0,
-            (selected & Wr64RTSettingsDetail::RasterShadowDistanceMask) >> Wr64RTSettingsDetail::RasterShadowDistanceShift };
+            (selected & Wr64RTSettingsDetail::RasterShadowDistanceMask) >> Wr64RTSettingsDetail::RasterShadowDistanceShift,
+            Wr64RTSettingsDetail::waterDetail.load(std::memory_order_relaxed) };
     }
 
     // Parked AO/blur prototypes remain available to isolated development

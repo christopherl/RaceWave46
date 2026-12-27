@@ -541,9 +541,12 @@ if (WIN32)
     # A separate SM 6.5 pipeline keeps inline RT requirements out of all normal
     # raster shaders and out of unsupported backends/devices.
     build_shader_dxil(rt64 "src/shaders/Wr64WaterReflectionVS.hlsl" "${DXC_VS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64WaterCurveGS.hlsl" "${DXC_GS_OPTS}")
     # Optional sky-only reflections use ordinary raster shaders, without DXR.
     build_shader_dxil(rt64 "src/shaders/Wr64RasterSkyCapturePS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterSkyWaterPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64WaterDetailPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64WaterDetailPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64WaterDetailPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterSkyWaterPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64RasterSkyWaterPSMS.hlsl" "-D MULTISAMPLING")
     set(WR64_RT_PS_OPTS "${DXC_COMMON_OPTS}" "-E" "PSMain" "-T" "ps_6_5")
     # Planar scenery reflections use an independent color/depth capture.

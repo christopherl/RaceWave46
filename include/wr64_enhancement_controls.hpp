@@ -30,6 +30,7 @@ inline void update_enhancement_controls(recomp::config::Config& config, Enhancem
     const bool shadows_rt = water_rt && enum_value("shadow_method") == 2u;
     const bool shadows_raster = available.d3d12 && enum_value("shadow_method") == 1u;
     const bool raster_strength = available.d3d12 && sky && raster_sky;
+    config.update_option_disabled("water_detail", !available.d3d12);
     config.update_option_disabled("rt_sky_reflections", !available.d3d12);
     config.update_option_hidden("sky_reflection_method", !sky);
     config.update_option_hidden("raster_sky_strength", !raster_strength);

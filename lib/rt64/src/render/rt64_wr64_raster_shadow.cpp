@@ -13,6 +13,7 @@
 #include "shaders/Wr64RasterShadowWorldPSMS.hlsl.dxil.h"
 #include "shaders/Wr64WorldShadowVS.hlsl.dxil.h"
 #include "shaders/Wr64WaterReflectionVS.hlsl.dxil.h"
+#include "shaders/Wr64WaterCurveGS.hlsl.dxil.h"
 #include "shaders/Wr64RasterShadowWaterPS.hlsl.dxil.h"
 #include "shaders/Wr64RasterShadowWaterPSMS.hlsl.dxil.h"
 #include "shaders/Wr64RasterSkyWaterPSRasterShadow.hlsl.dxil.h"
@@ -38,7 +39,7 @@ namespace RT64 {
             RenderMultisampling samples{};
             Wr64RasterShadowWaterMode mode = Wr64RasterShadowWaterMode::Native;
             bool hdr = false, attempted = false;
-            std::unique_ptr<RenderShader> waterVS, waterPS, worldVS, worldPS, captureVS, capturePS;
+            std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, worldVS, worldPS, captureVS, capturePS;
         };
         struct Result { std::unique_ptr<RenderPipeline> pipeline; };
         bool async_ = true, capacityReported_ = false;
@@ -59,6 +60,7 @@ namespace RT64 {
                 auto vs = [&](const void *blob, size_t size) { return c.device->createShader(blob, size, "VSMain", RenderShaderFormat::DXIL); };
                 auto ps = [&](const void *blob, size_t size) { return c.device->createShader(blob, size, "PSMain", RenderShaderFormat::DXIL); };
                 c.waterVS = vs(Wr64WaterReflectionVSBlobDXIL, sizeof(Wr64WaterReflectionVSBlobDXIL));
+                c.waterGS = c.device->createShader(Wr64WaterCurveGSBlobDXIL, sizeof(Wr64WaterCurveGSBlobDXIL), "GSMain", RenderShaderFormat::DXIL);
                 c.worldVS = vs(Wr64WorldShadowVSBlobDXIL, sizeof(Wr64WorldShadowVSBlobDXIL));
                 c.captureVS = vs(Wr64RasterShadowCaptureVSBlobDXIL, sizeof(Wr64RasterShadowCaptureVSBlobDXIL));
                 c.capturePS = ps(Wr64RasterShadowCapturePSBlobDXIL, sizeof(Wr64RasterShadowCapturePSBlobDXIL));
@@ -87,7 +89,7 @@ namespace RT64 {
                 }
 #endif
             }
-            return c.waterVS && c.waterPS && c.worldVS && c.worldPS && c.captureVS && c.capturePS;
+            return c.waterVS && c.waterGS && c.waterPS && c.worldVS && c.worldPS && c.captureVS && c.capturePS;
         }
         const Result *request(uint32_t variant) {
             if (!selected_ || variant >= KeysPerConfiguration) return nullptr;
@@ -126,6 +128,7 @@ namespace RT64 {
                             p.device = c->device; p.pipelineLayout = c->layout;
                             p.vertexShader = world ? c->worldVS.get() : c->waterVS.get();
                             p.pixelShader = world ? c->worldPS.get() : c->waterPS.get();
+                            p.geometryShader = world ? nullptr : c->waterGS.get();
                             p.zCmp = (flags & 1) != 0; p.zUpd = (flags & 2) != 0; p.cvgAdd = (flags & 4) != 0;
                             p.culling = world && (flags & 8) != 0;
                             p.NoN = !world || (flags & 16) != 0;

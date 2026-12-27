@@ -153,8 +153,10 @@ namespace {
         float actorBoundsMax[4][4] = {};
         float aoOptions[4] = {};
         float qualityOptions[4] = {};
+        float waterDetail[4] = {};
+        float waterClipUp[4] = {};
     };
-    static_assert(sizeof(Params) == 3728, "Reflection constant layout mismatch");
+    static_assert(sizeof(Params) == 3760, "Reflection constant layout mismatch");
     // Keep readbacks on the heap: independent fixture snapshots collectively
     // exceed the default Windows executable stack once the sky suite is added.
     using Pixels = std::vector<uint8_t>;

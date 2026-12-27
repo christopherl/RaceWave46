@@ -32,6 +32,7 @@
 #include "wr64_camera_fov.hpp"
 #include "wr64_draw_distance.hpp"
 #include "wr64_object_distance.hpp"
+#include "wr64_rider_detail.hpp"
 #include "wr64_seabed_distance.hpp"
 #include "wr64_sunny_detail.hpp"
 #include "wr64_free_ride_menu.hpp"
@@ -527,6 +528,7 @@ void configure() {
         RT64::setWr64ShadowSamples(16.0);
         RT64::setWr64RasterShadowDistance(0u);
         RT64::setWr64RasterSkyStrength(100.0);
+        RT64::setWr64WaterDetail(0.0);
         RT64::setWr64CloudCoverageMode(0u);
         initializeUiFilterDiagnostic();
         initializeRTReflectionDiagnostic();
@@ -648,7 +650,7 @@ void configure() {
         enhancementsConfig.add_number_option(
             WaveRoundnessOptionId,
             "Wave Roundness",
-            "Rounds the waves in one-player and two-player modes. 0% keeps the original faceted waves; 50% is the recommended rounded look. Changes apply immediately.",
+            "Rounds the waves in one-player and two-player modes. 0% keeps the original faceted waves; 50% is the recommended rounded look. With Direct3D 12, races draw smoothly curved waves at their original height up to 50%, and higher values also calm the waves. Handling stays the same. Changes apply immediately.",
             0.0,
             100.0,
             1.0,
@@ -662,6 +664,14 @@ void configure() {
                 recomp::config::OptionChangeContext)
             {
                 applyWaveRoundness(std::get<double>(currentValue));
+            });
+        enhancementsConfig.add_number_option("water_detail", "Water Detail",
+            "Adds fine ripples, livelier glints and light foam on steep crests, using each course's original water colors and light. 0% keeps the original water surface; 50% is recommended. Works together with Wave Roundness, which sets the shape of the waves, and with every reflection and shadow choice. Wave height and handling stay the same.\n\nRequires Direct3D 12. Two-player support requires Enhanced visual detail before loading the race. Applies immediately.",
+            0.0, 100.0, 5.0, 0, true, 0.0);
+        enhancementsConfig.add_option_change_callback("water_detail",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64WaterDetail(std::get<double>(value));
             });
         enhancementsConfig.add_enum_option("water_reflections", "Water Reflections",
             "Original uses the game's original water rendering. Rasterized and Ray Traced require Direct3D 12. Ray Traced also requires compatible ray-tracing hardware. Rasterized provides scenery and object reflections without hardware ray tracing, on all courses and Dolphin Park's opening. Sky Reflections is a separate choice.\n\nTwo-player reflections require Enhanced visual detail before loading the race. Unavailable saved choices use Original rendering until their requirements are met.",
@@ -701,6 +711,14 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 wr64::object_distance::set_mode(std::get<uint32_t>(value));
+            });
+        enhancementsConfig.add_enum_option("rider_detail", "Rider Detail",
+            "Enhanced smooths the riders and their watercraft, rounding helmets, limbs and joints. Original textures, colors and animations are kept. Applies when the riders next load, such as at the start of a race.",
+            {{0u, "Original"}, {1u, "Enhanced"}}, 0u);
+        enhancementsConfig.add_option_change_callback("rider_detail",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                wr64::rider_detail::set_enabled(std::get<uint32_t>(value) == 1u);
             });
         enhancementsConfig.add_enum_option("wave_draw_distance", "Wave Draw Distance (Experimental)",
         "Original is recommended for stable visuals. This experiment covers all courses, opening and course introductions, and both players in two-player mode. Extended animates the outer native wave ring; Extended+ carries that motion farther and fades it into flat water. Both can show sharp spikes or dips, popping, and uneven animation, especially with Extended+. Applies immediately; gameplay physics are unchanged.",

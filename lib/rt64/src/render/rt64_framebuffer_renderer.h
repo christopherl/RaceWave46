@@ -11,6 +11,7 @@
 #include "common/rt64_emulator_configuration.h"
 #include "common/rt64_user_configuration.h"
 #include "common/rt64_wr64_water_adjacency.h"
+#include "common/rt64_wr64_water_detail.h"
 #include "common/rt64_wr64_rt_actor_shadow.h"
 #include "common/rt64_wr64_rt_fence_proxy_cache.h"
 #include "hle/rt64_framebuffer_manager.h"
@@ -157,8 +158,10 @@ namespace RT64 {
             interop::float4 actorShadowBoundsMax[4] = {};
             interop::float4 aoOptions = {};
             interop::float4 qualityOptions = {}; // Reflection ray distance, actor shadow samples, reserved.
+            interop::float4 waterDetail = {}; // Strength, clock in seconds, curve amount, clip z of the camera.
+            interop::float4 waterClipUp = {}; // Clip space change per unit of world height.
         };
-        static_assert(sizeof(Wr64RTParams) == 3728, "WR64 reflection constants must match the water shader");
+        static_assert(sizeof(Wr64RTParams) == 3760, "WR64 reflection constants must match the water shader");
 
         // One owner per native race view. GPU allocations and descriptor sets
         // survive together until the workload queue's existing completion fence.
@@ -173,6 +176,8 @@ namespace RT64 {
             bool rasterSky = false;
             bool traceReflections = false;
             bool raySkyOnly = false;
+            bool waterClipValid = false; // The curved surface can be projected.
+            bool waterDetailOnly = false; // No other water effect supplies a shader.
             bool rasterShadows = false;
             bool rasterReflections = false;
             bool reflectionCaptureRecorded = false;
@@ -318,6 +323,7 @@ namespace RT64 {
             bool wr64RtPresentation = false;
             float wr64RasterReflectionPlaneY = 0.0f;
             bool wr64RasterReflectionPlaneValid = false;
+            float wr64WaterDetailSeconds = 0.0f;
             uint64_t submissionFrame;
             float deltaTimeMs;
             float motionTimeScale = 1.0f;
@@ -337,7 +343,7 @@ namespace RT64 {
             const RenderPipelineLayout *layout, const RenderMultisampling &multisampling,
             bool nativeSky, bool worldShadows, bool motionBlur,
             bool objectReflections = true, bool cachedSky = false, bool rasterShadows = false,
-            bool rasterReflections = false);
+            bool rasterReflections = false, bool waterDetail = false);
         void resetFramebuffers(RenderWorker *worker, bool ubershadersVisible, float ditherNoiseStrength, const RenderMultisampling &multisampling);
         void updateTextureCache(TextureCache *textureCache);
         void createGPUTiles(const DrawCallTile *callTiles, uint32_t callTileCount, interop::GPUTile *dstGPUTiles, const FramebufferManager *fbManager, TextureCache *textureCache, uint64_t submissionFrame, uint32_t diagnosticPart = 0);

@@ -3,7 +3,7 @@
   "rom_sha256": "f35d2423ebcb86eaf86fa935b613c7532b123a7bc50fb74996984c3b02fc3999",
   "patched_rom_sha256": "acad4ea5b0fa811e6a4a99fdfc424da70661d5f25eb53af52e7108e7a6a6ce50",
   "inputs": {
-    "config/us.rev1.toml": "845db86310df7875295a5ee216084fda01bdd6f3dc5eba0328e3bfd33a4e21c2",
+    "config/us.rev1.toml": "032c550d6229f5693484411fc98c022d355a7ce3ea0c49a6fb0df35fbde0d5ee",
     "config/aspMain.us.rev1.toml": "e9195dcb6125142733fb62b856b281790ad16633a3d262aedfc9e24d25d0ceb4",
     "symbols/waverace64.us.rev1.toml": "9c1f4d513448cf32deed526908024084816f3b463b7209426a27d670f0fc02ba",
     "data/waverace64-widescreen.ips": "22b17f9012eef6036d9d5838539700fe46cb193867dd3baf591961b436c7a323",
@@ -32,7 +32,7 @@
     "RecompiledFuncsPoint0/funcs_3.c": "d51b53abd6703fcb40d11deb760fed9b2a619772f2cd4fcf1c7bdec583e5717a",
     "RecompiledFuncsPoint0/funcs_4.c": "665cfcfcfe42541e12ceb8eb7f0ad28f6b295ce532980c6f3bfafe7d9e2dc1ef",
     "RecompiledFuncsPoint0/funcs_5.c": "4f27067d182fd0b90ee991c38bea01fb13fa9c00052b6f1163031cc84b77c53e",
-    "RecompiledFuncsPoint0/funcs_6.c": "9b90ff42dcaee6aa4d323828474fc6e7d88238cedf18fc268d316e05edc73f81",
+    "RecompiledFuncsPoint0/funcs_6.c": "b6807efcff15f4e1c137471274d010d525492f2f0596e1b1800d953a58c7be9b",
     "RecompiledFuncsPoint0/funcs_7.c": "7221adcdfa7d72c839728c0af584a12d110c9a8271bc54d5822247458288d0d0",
     "RecompiledFuncsPoint0/funcs_8.c": "e34abd799044df13394bdc89eb08525b7a5c8d929b1afcfb8ac87b69c0dbb016",
     "RecompiledFuncsPoint0/funcs_9.c": "3b3527b3f5d992d85352fe100dc36cdd9da3a921c93e7c5ce1f813e1d81ee90e",
