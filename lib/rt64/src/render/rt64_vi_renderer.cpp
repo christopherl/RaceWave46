@@ -2,6 +2,7 @@
 // RT64
 //
 
+#include "common/rt64_wr64_lens.h"
 #include "rt64_vi_renderer.h"
 #include "../../../../include/wr64_diagnostic_policy.h"
 
@@ -199,6 +200,10 @@ namespace RT64 {
             };
         }
         pushConstants.gamma = p.vi->gamma();
+        const Wr64LensState lens = p.outputRegion.enabled ? Wr64LensState() : wr64LensState(wr64LensClock());
+        pushConstants.wr64LensAge = lens.age;
+        pushConstants.wr64LensStrength = lens.strength;
+        pushConstants.wr64LensSeed = lens.seed;
 
         p.commandList->setPipeline(shader->pipeline.get());
         p.commandList->setGraphicsPipelineLayout(shader->pipelineLayout.get());

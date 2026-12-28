@@ -53,6 +53,7 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 | **Dolphin Park Ocean (Trial)** | Replaces the waves of Dolphin Park with a simulated ocean with surf, drifting whitecaps and occasional high waves. Jet skis and wakes react to it. Off by default; other courses never change. |
 | **Marine Fortress Storm (Trial)** | Adds high, steep storm waves on top of the course's own, with almost black water, glowing crests, torn foam and a darker sky. Nearer waves hide those behind them. Jet skis react to it. Off by default; other courses never change. |
 | **Sky Detail** | Enhanced gives the clouds of every course fine structure, frayed edges and light, and smooths the sky behind them. Shapes, colors and drift stay those of the course. |
+| **Water On Camera** | Throws drops at the camera when the craft slaps down after a high jump; diving in cleanly keeps it dry. One player only. |
 | **Water Reflections** | Original, Rasterized or Ray Traced rendering. The added methods reflect scenery and objects on the water. |
 | **Independent Sky Reflections** | A separate switch and choice of Rasterized or Ray Traced reflections for the sky and celestial effects. |
 | **Shadows** | Original, Rasterized or Ray Traced shadows, with work covering course worlds, introductions and the ending. |

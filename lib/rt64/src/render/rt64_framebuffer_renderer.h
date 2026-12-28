@@ -239,6 +239,7 @@ namespace RT64 {
             std::vector<Wr64RTSceneGeometry> geometry;
             std::vector<Wr64RTFenceProxy> fenceProxies;
             std::vector<uint32_t> waterDraws;
+            bool stormWater = false;
             std::vector<const RenderPipeline *> nativeWaterPipelines;
             std::vector<uint32_t> shoreDraws;
             std::vector<uint32_t> aoOnlyDraws;
@@ -311,6 +312,12 @@ namespace RT64 {
             std::unique_ptr<RenderBuffer> paramsBuffer;
             std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> descRealFbSet;
             std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> descDummyFbSet;
+            // Depth of the scene before storm water covers it.
+            std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> wr64DepthCopySet;
+            std::unique_ptr<RenderTexture> wr64DepthCopy;
+            std::unique_ptr<RenderTextureView> wr64DepthCopyView;
+            uint32_t wr64DepthCopyWidth = 0;
+            uint32_t wr64DepthCopyHeight = 0;
             std::set<RenderTarget *> transitionRenderTargetSet;
             RenderTargetDrawCall renderTargetDrawCall;
             RenderViewport viewport;

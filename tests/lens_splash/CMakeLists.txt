@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wr64LensSplashTests LANGUAGES CXX)
+enable_testing()
+get_filename_component(WR64_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+add_executable(wr64_lens_splash_test lens_splash_test.cpp)
+target_compile_features(wr64_lens_splash_test PRIVATE cxx_std_20)
+target_include_directories(wr64_lens_splash_test PRIVATE "${WR64_ROOT}/lib/rt64/src/common")
+add_test(NAME lens_splash COMMAND wr64_lens_splash_test)

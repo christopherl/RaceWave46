@@ -4,10 +4,12 @@ enable_testing()
 get_filename_component(WR64_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 add_executable(wr64_game_rumble_test
     game_rumble_test.cpp
+    "${WR64_SOURCE_ROOT}/src/wr64_lens_splash.cpp"
     "${WR64_SOURCE_ROOT}/src/wr64_game_rumble.cpp")
 target_compile_features(wr64_game_rumble_test PRIVATE cxx_std_20)
 target_include_directories(wr64_game_rumble_test PRIVATE
-    "${CMAKE_CURRENT_LIST_DIR}/stubs" "${WR64_SOURCE_ROOT}/include")
+    "${CMAKE_CURRENT_LIST_DIR}/stubs" "${WR64_SOURCE_ROOT}/include"
+    "${WR64_SOURCE_ROOT}/lib/rt64/src")
 add_test(NAME game_rumble_semantics COMMAND wr64_game_rumble_test)
 add_library(wr64_controller_smoke_compile OBJECT "${WR64_SOURCE_ROOT}/src/wr64_controller_smoke.cpp")
 target_compile_features(wr64_controller_smoke_compile PRIVATE cxx_std_20)

@@ -53,6 +53,7 @@
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_cloud_coverage_settings.h"
 #include "common/rt64_wr64_sky_detail_settings.h"
+#include "common/rt64_wr64_lens.h"
 #include "common/rt64_wr64_wave_distance.h"
 #include "common/rt64_wr64_ui_filter_diagnostics.h"
 #include "common/rt64_wr64_rt_diagnostics.h"
@@ -779,6 +780,14 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::setWr64FarWaterDistanceMode(std::get<uint32_t>(value));
+            });
+        enhancementsConfig.add_enum_option("lens_splash", "Water On Camera",
+            "Throws drops at the camera when the craft slaps down after a high jump. Diving in cleanly keeps it dry. One player only. Applies immediately.",
+            {{0u, "Off"}, {1u, "On"}}, 1u);
+        enhancementsConfig.add_option_change_callback("lens_splash",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64Lens(std::get<uint32_t>(value) == 1U);
             });
         enhancementsConfig.add_enum_option("sky_detail", "Sky Detail",
             "Enhanced gives the clouds of every course fine structure, frayed edges and light, and smooths the sky behind them. Shapes, colors and drift stay those of the course. Applies immediately.",

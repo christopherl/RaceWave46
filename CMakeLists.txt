@@ -259,6 +259,7 @@ add_executable(WaveRace64Recompiled
     src/wr64_input.cpp
     src/wr64_editions.cpp
     src/wr64_game_rumble.cpp
+    src/wr64_lens_splash.cpp
     src/wr64_controller_smoke.cpp
     src/controller_pak.cpp
     src/wr64_ghost.cpp

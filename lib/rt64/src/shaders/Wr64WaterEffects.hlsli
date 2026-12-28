@@ -77,7 +77,24 @@ float wr64OceanFoam(float2 p, float2 slope, float footprint, out float near) {
     return smoothstep(0.98f - cover * 0.9f, 1.28f - cover * 0.8f, lace) * saturate(cover * 2.2f);
 }
 
-void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfaceNormal,
+// How much of what stands in storm water still shows: the craft and the rider
+// just below the surface do, and fade the deeper they are. Other waves are not
+// part of the copied depth, so they stay hidden. Without a copy nothing shows.
+float wr64StormClear(float4 position, float range) {
+#ifdef __spirv__
+    const float w = 1.0f / position.w;
+#else
+    const float w = position.w;
+#endif
+    const float behind = sampleBackgroundDepth(int2(position.xy), 1);
+    if (!(behind > position.z) || behind >= 1.0f || !(wr64WaterDetailOptions.w < 0.0f)) return 0.0f;
+    // Along one view ray depth is linear in the reciprocal distance.
+    const float share = 1.0f + w * (behind - position.z) / wr64WaterDetailOptions.w;
+    if (!(share > 0.05f)) return 0.0f;
+    return 0.86f * exp(-range * (1.0f / share - 1.0f) / 90.0f);
+}
+
+void wr64WaterEffects(float4 position, Wr64WaterDetail detail, float3 worldPosition, float3 surfaceNormal,
     inout float4 color, inout float4 alpha) {
     const float amount = wr64WaterSunColor.w * saturate(detail.strength * 2.0f);
     if (!(amount > 0.0f) || !all(isfinite(color.rgb)) || !all(isfinite(surfaceNormal))) return;
@@ -98,7 +115,7 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
         // Deep, almost black water.
         const float3 deep = float3(0.008f, 0.026f, 0.044f) + light * float3(0.060f, 0.130f, 0.175f);
         color.rgb = lerp(color.rgb, deep, storm * 0.88f);
-        alpha.a = lerp(alpha.a, 1.0f, storm); // Waves hide what is behind them.
+        alpha.a = lerp(alpha.a, 1.0f - wr64StormClear(position, range), storm); // Waves hide what is behind them.
         foamLight = lerp(light, 0.52f, storm);
     }
 

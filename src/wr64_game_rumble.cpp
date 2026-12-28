@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "wr64_input.hpp"
+#include "wr64_lens_splash.hpp"
 
 namespace wr64::rumble {
 namespace {
@@ -185,6 +186,7 @@ void clear_locked() {
 extern "C" void wr64_game_rumble_sample(uint8_t* rdram) {
     // RDRAM is sampled only on its game thread. The host receives value copies.
     const auto samples = wr64::rumble::read_usa_samples(rdram);
+    wr64::lens_splash::step(rdram, samples);
     const std::lock_guard lock(state_mutex);
     ++sample_count;
     if (!enabled) return;

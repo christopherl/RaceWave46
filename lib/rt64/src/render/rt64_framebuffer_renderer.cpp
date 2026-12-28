@@ -505,6 +505,7 @@ namespace RT64 {
             rt->geometry.clear();
             rt->fenceProxies.clear();
             rt->waterDraws.clear();
+            rt->stormWater = false;
             rt->nativeWaterPipelines.clear();
             rt->shoreDraws.clear();
             rt->aoOnlyDraws.clear();
@@ -983,7 +984,9 @@ namespace RT64 {
         RenderDescriptorSet *descDummyFbSet = framebuffer.descDummyFbSet->get();
 
         RenderDescriptorSet *boundCommonSet = nullptr;
+        bool wr64DepthCopied = false, wr64DepthCopyBound = false;
         auto switchToGraphicsPipeline = [&]() {
+            wr64DepthCopyBound = false;
             previousCallType = InstanceDrawCall::Type::Unknown;
             previousVertexTestZ = false;
             previousPipeline = nullptr;
@@ -1000,12 +1003,14 @@ namespace RT64 {
         auto switchToDepthRead = [&]() {
             if (submitDepthAccess(worker, fbStorage, true, depthState)) {
                 worker->commandList->setGraphicsDescriptorSet(descRealFbSet, 3);
+                wr64DepthCopyBound = false;
             }
         };
 
         auto switchToDepthWrite = [&]() {
             if (submitDepthAccess(worker, fbStorage, false, depthState)) {
                 worker->commandList->setGraphicsDescriptorSet(descDummyFbSet, 3);
+                wr64DepthCopyBound = false;
             }
         };
 
@@ -1140,6 +1145,35 @@ namespace RT64 {
                     switchToDepthWrite();
                 }
 
+                const bool stormDraw = rt->stormWater && rt->prepared &&
+                    std::binary_search(rt->waterDraws.begin(), rt->waterDraws.end(), i);
+                if (stormDraw) {
+                    switchToDepthWrite();
+                    if (!wr64DepthCopied && framebuffer.wr64DepthCopy != nullptr) {
+                        wr64DepthCopied = true;
+                        RenderTexture *depth = fbStorage->depthTarget->texture.get();
+                        RenderTexture *copy = framebuffer.wr64DepthCopy.get();
+                        worker->commandList->setFramebuffer(nullptr);
+                        const RenderTextureBarrier before[] = {
+                            RenderTextureBarrier(depth, RenderTextureLayout::COPY_SOURCE),
+                            RenderTextureBarrier(copy, RenderTextureLayout::COPY_DEST)
+                        };
+                        worker->commandList->barriers(RenderBarrierStage::COPY, before, uint32_t(std::size(before)));
+                        worker->commandList->copyTexture(copy, depth);
+                        const RenderTextureBarrier after[] = {
+                            RenderTextureBarrier(depth, RenderTextureLayout::DEPTH_WRITE),
+                            RenderTextureBarrier(copy, RenderTextureLayout::DEPTH_READ)
+                        };
+                        worker->commandList->barriers(RenderBarrierStage::GRAPHICS, after, uint32_t(std::size(after)));
+                        worker->commandList->setFramebuffer(fbStorage->colorDepthWrite.get());
+                    }
+                }
+                if (stormDraw != wr64DepthCopyBound && (!stormDraw || wr64DepthCopied)) {
+                    worker->commandList->setGraphicsDescriptorSet(stormDraw ? framebuffer.wr64DepthCopySet->get() :
+                        depthState ? descRealFbSet : descDummyFbSet, 3);
+                    wr64DepthCopyBound = stormDraw;
+                }
+
                 if (previousScissor != triangles.scissor) {
                     worker->commandList->setScissors(triangles.scissor);
                     previousScissor = triangles.scissor;
@@ -1239,6 +1273,10 @@ namespace RT64 {
     }
 
     void FramebufferRenderer::updateMultisampling() {
+        for (Framebuffer &framebuffer : framebufferVector) {
+            framebuffer.wr64DepthCopyView.reset();
+            framebuffer.wr64DepthCopy.reset();
+        }
         dummyColorTargetView.reset();
         dummyDepthTargetView.reset();
         dummyColorTarget.reset();
@@ -2223,6 +2261,30 @@ namespace RT64 {
         framebuffer.descDummyFbSet->setBuffer(framebuffer.descDummyFbSet->FbParams, framebuffer.paramsBuffer.get(), sizeof(interop::FramebufferParams));
         framebuffer.descDummyFbSet->setTexture(framebuffer.descDummyFbSet->gBackgroundColor, backgroundColorTexture, RenderTextureLayout::SHADER_READ, backgroundColorTextureView);
         framebuffer.descDummyFbSet->setTexture(framebuffer.descDummyFbSet->gBackgroundDepth, dummyDepthTarget.get(), RenderTextureLayout::DEPTH_READ, dummyDepthTargetView.get());
+
+        const RenderTarget *depthTarget = p.fbStorage->depthTarget;
+        if (p.fbStorage->colorTarget != nullptr && p.curWorkload->wr64OceanFoam && p.curWorkload->wr64OceanFoam->storm > 0.0f &&
+            depthTarget->width > 0 && depthTarget->height > 0) {
+            // The previous submission has finished here, as for the motion blur.
+            if (!framebuffer.wr64DepthCopy || framebuffer.wr64DepthCopyWidth != depthTarget->width || framebuffer.wr64DepthCopyHeight != depthTarget->height) {
+                framebuffer.wr64DepthCopyView.reset();
+                framebuffer.wr64DepthCopy = p.worker->device->createTexture(RenderTextureDesc::DepthTarget(depthTarget->width, depthTarget->height,
+                    RenderFormat::D32_FLOAT, depthTarget->multisampling));
+                if (framebuffer.wr64DepthCopy) {
+                    framebuffer.wr64DepthCopy->setName("WR64 depth below storm water");
+                    framebuffer.wr64DepthCopyView = framebuffer.wr64DepthCopy->createTextureView(RenderTextureViewDesc::Texture2D(RenderFormat::D32_FLOAT));
+                }
+                framebuffer.wr64DepthCopyWidth = depthTarget->width;
+                framebuffer.wr64DepthCopyHeight = depthTarget->height;
+                if (!framebuffer.wr64DepthCopySet) framebuffer.wr64DepthCopySet = std::make_unique<FramebufferRendererDescriptorFramebufferSet>(p.worker->device);
+            }
+            if (framebuffer.wr64DepthCopy) {
+                auto &set = *framebuffer.wr64DepthCopySet;
+                set.setBuffer(set.FbParams, framebuffer.paramsBuffer.get(), sizeof(interop::FramebufferParams));
+                set.setTexture(set.gBackgroundColor, backgroundColorTexture, RenderTextureLayout::SHADER_READ, backgroundColorTextureView);
+                set.setTexture(set.gBackgroundDepth, framebuffer.wr64DepthCopy.get(), RenderTextureLayout::DEPTH_READ, framebuffer.wr64DepthCopyView.get());
+            }
+        }
 
         // Store ubershader and other effect pipelines.
         const RasterShaderUber *rasterShaderUber = p.rasterShaderCache->getGPUShaderUber();
@@ -5619,6 +5681,7 @@ namespace RT64 {
                     // Native water writes no depth, so of two waves behind each
                     // other both show. Storm water is opaque: the nearer one wins.
                     const bool stormWater = rt->capFoam && rt->capFoam->storm > 0.0f;
+                    rt->stormWater = stormWater;
                     for (uint32_t i : rt->waterDraws) {
                         const bool writeDepth = stormWater || instanceDrawCallVector[i].triangles.shaderDesc.otherMode.zUpd();
                         auto &triangles = instanceDrawCallVector[i].triangles;

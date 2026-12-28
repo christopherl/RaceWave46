@@ -15,5 +15,5 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     if (!RasterPS(getRenderParams(), position, wr64WaterDetailTexcoord(detail, uv), smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) discard;
     wr64WaterDetailShade(detail, pixelColor, pixelAlpha);
-    wr64WaterEffects(detail, worldPosition, surfaceNormalCrest.xyz, pixelColor, pixelAlpha);
+    wr64WaterEffects(position, detail, worldPosition, surfaceNormalCrest.xyz, pixelColor, pixelAlpha);
 }

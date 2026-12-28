@@ -345,7 +345,7 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         discard;
     }
     wr64WaterDetailShade(detail, pixelColor, pixelAlpha);
-    wr64WaterEffects(detail, worldPosition, surfaceNormalCrest.xyz, pixelColor, pixelAlpha);
+    wr64WaterEffects(position, detail, worldPosition, surfaceNormalCrest.xyz, pixelColor, pixelAlpha);
     float nativeWaterAlpha = pixelAlpha.a;
     float3 dx = ddx(worldPosition), dy = ddy(worldPosition);
     float3 n = cross(dx, dy);

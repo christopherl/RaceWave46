@@ -15,6 +15,10 @@ namespace interop {
         float2 sourceUVOffset;
         float2 sourceUVScale;
         float gamma;
+        // Water on the camera; no strength, no drops.
+        float wr64LensAge;
+        float wr64LensStrength;
+        float wr64LensSeed;
     };
 #ifdef HLSL_CPU
 };
