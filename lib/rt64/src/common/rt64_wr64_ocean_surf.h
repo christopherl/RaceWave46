@@ -22,10 +22,34 @@ namespace RT64 {
         static constexpr int Cells = Wr64OceanSwell::Cells;
         static constexpr float Gravity = 390.0f, Slope = 0.1f; // The beach drops 1 in 10.
         static constexpr float SurfReach = 1300.0f, SurfPeriod = 5.2f, SurfHeight = 46.0f;
-        static constexpr float WindDrift = 26.0f; // Units per second.
+
+        struct Weather {
+            Wr64OceanSwell::Sea sea;
+            bool surf = true;           // Breakers on the beaches.
+            float capLimit = 2.75f;     // How much sharper than usual a crest is when it topples.
+            float capLife = 3.2f;       // Seconds.
+            float drift = 26.0f;        // Of the foam with the wind, units per second.
+            float groupHeight = 26.0f, groupSpread = 16.0f;
+            float pause = 8.0f, pauseSpread = 16.0f; // Seconds between groups.
+            float coastShare = 0.12f, coastReach = 950.0f; // Swell left at the shore.
+            float storm = 0.0f;         // Dark water and torn foam for the renderer.
+        };
+        // Steep, high and white, for a course with walls instead of beaches.
+        static Weather stormy() {
+            Weather w;
+            w.sea.longest = 2100.0; w.sea.shortest = 230.0; w.sea.height = 18.0;
+            w.surf = false;
+            w.capLimit = 1.75f; w.capLife = 4.8f; w.drift = 46.0f;
+            w.groupHeight = 32.0f; w.groupSpread = 16.0f;
+            w.pause = 3.0f; w.pauseSpread = 8.0f;
+            w.coastShare = 0.45f; w.coastReach = 500.0f;
+            w.storm = 1.0f;
+            return w;
+        }
 
     private:
         using Point = std::array<float, 2>;
+        Weather weather_;
         Wr64OceanSwell::Sea sea_;
         Wr64OceanSwell swell_;
         std::array<float, 2> wind_{};
@@ -96,7 +120,7 @@ namespace RT64 {
                 const float turn = std::atan2(wind_[1], wind_[0]) + (uniform() - 0.5f) * 0.7f;
                 group_.dx = std::cos(turn); group_.dz = std::sin(turn);
                 group_.wave = 1050.0f + 450.0f * uniform();
-                group_.height = 26.0f + 16.0f * uniform();
+                group_.height = weather_.groupHeight + weather_.groupSpread * uniform();
                 group_.life = 15.0f;
                 const float travel = speed(group_) * 0.5f * group_.life * 0.5f, across = (uniform() - 0.5f) * 1300.0f;
                 group_.x = x - group_.dx * travel - group_.dz * across;
@@ -107,7 +131,7 @@ namespace RT64 {
             const float age = float(seconds_ - group_.start);
             if (age >= group_.life) {
                 group_.active = false;
-                nextGroup_ = seconds_ + 8.0 + 16.0 * uniform();
+                nextGroup_ = seconds_ + weather_.pause + weather_.pauseSpread * uniform();
                 return;
             }
             constexpr float turn = 6.2831853f, along = 560.0f, wide = 950.0f;
@@ -132,7 +156,7 @@ namespace RT64 {
         static float speed(const Group &g) { return std::sqrt(Gravity * g.wave / 6.2831853f); }
 
         void moveFoam(float seconds) {
-            const float keep = std::exp(-seconds / 3.2f);
+            const float keep = std::exp(-seconds / weather_.capLife);
             for (int32_t cell = 0; cell < Cells; ++cell)
                 next_[cell] = std::max(sample(foam_, cell, -drift_[cell][0] * seconds, -drift_[cell][1] * seconds) * keep - 0.012f * seconds, 0.0f);
             foam_.swap(next_);
@@ -148,7 +172,7 @@ namespace RT64 {
             }
             // Only the sharpest few in a hundred crests topple.
             const float spread = float(std::sqrt(square / Cells));
-            bendLimit_ = bendLimit_ > 0.0f ? bendLimit_ + (spread * 2.75f - bendLimit_) * 0.02f : spread * 2.75f;
+            bendLimit_ = bendLimit_ > 0.0f ? bendLimit_ + (spread * weather_.capLimit - bendLimit_) * 0.02f : spread * weather_.capLimit;
             if (!(bendLimit_ > 1e-3f)) return;
             for (int32_t cell = 0; cell < Cells; ++cell) {
                 const float high = height_[cell] / float(sea_.height);
@@ -158,8 +182,9 @@ namespace RT64 {
         }
 
     public:
-        explicit Wr64Ocean(const Wr64OceanSwell::Sea &sea = Wr64OceanSwell::Sea()) : sea_(sea), swell_(sea) {
-            wind_ = { float(std::cos(sea.wind)), float(std::sin(sea.wind)) };
+        Wr64Ocean() : Wr64Ocean(Weather()) {}
+        explicit Wr64Ocean(const Weather &weather) : weather_(weather), sea_(weather.sea), swell_(weather.sea) {
+            wind_ = { float(std::cos(sea_.wind)), float(std::sin(sea_.wind)) };
             beside_.resize(Cells); height_.resize(Cells); foam_.resize(Cells); next_.resize(Cells);
             for (int32_t cell = 0; cell < Cells; ++cell) {
                 const int row = cell / Wr64OceanSwell::Columns, column = cell % Wr64OceanSwell::Columns;
@@ -173,7 +198,7 @@ namespace RT64 {
         void restart() {
             std::fill(foam_.begin(), foam_.end(), 0.0f);
             open_.assign(Cells, 1.0f);
-            drift_.assign(Cells, { wind_[0] * WindDrift, wind_[1] * WindDrift });
+            drift_.assign(Cells, { wind_[0] * weather_.drift, wind_[1] * weather_.drift });
             surf_.clear();
             seconds_ = 0.0; group_ = {}; nextGroup_ = 7.0; random_.seed(64);
         }
@@ -210,7 +235,7 @@ namespace RT64 {
             }
             surf_.clear();
             open_.assign(Cells, 1.0f);
-            drift_.assign(Cells, { wind_[0] * WindDrift, wind_[1] * WindDrift });
+            drift_.assign(Cells, { wind_[0] * weather_.drift, wind_[1] * weather_.drift });
             if (shore.empty()) return;
             for (int32_t cell = 0; cell < Cells; ++cell) {
                 const Point p = place[cell];
@@ -223,8 +248,10 @@ namespace RT64 {
                 const bool land = std::isfinite(above[cell]) && above[cell] >= 0.0f;
                 const float distance = std::sqrt(nearest) * (land ? -1.0f : 1.0f);
                 if (distance > SurfReach) continue;
-                open_[cell] = land ? 0.12f * smooth(-250.0f, 0.0f, distance) : 0.12f + 0.88f * smooth(0.0f, 950.0f, distance);
+                const float share = weather_.coastShare;
+                open_[cell] = land ? share * smooth(-250.0f, 0.0f, distance) : share + (1.0f - share) * smooth(0.0f, weather_.coastReach, distance);
                 if (distance < -250.0f) { drift_[cell] = {}; continue; }
+                if (!weather_.surf) continue;
                 SurfCell s;
                 s.cell = cell; s.distance = distance;
                 const float scale = 1.0f / std::max(std::fabs(distance), 1.0f) * (land ? -1.0f : 1.0f);
@@ -236,7 +263,7 @@ namespace RT64 {
                 // Swell bends around a coast, so the lee side only gets less.
                 s.exposure = 0.74f + 0.26f * (s.toShore[0] * wind_[0] + s.toShore[1] * wind_[1]);
                 const float carried = 58.0f * smooth(500.0f, 150.0f, distance) * smooth(-60.0f, 60.0f, distance);
-                drift_[cell] = { wind_[0] * WindDrift * open_[cell] + s.toShore[0] * carried, wind_[1] * WindDrift * open_[cell] + s.toShore[1] * carried };
+                drift_[cell] = { wind_[0] * weather_.drift * open_[cell] + s.toShore[0] * carried, wind_[1] * weather_.drift * open_[cell] + s.toShore[1] * carried };
                 surf_.push_back(s);
             }
         }
@@ -261,7 +288,7 @@ namespace RT64 {
             auto out = std::make_shared<Wr64OceanFoam>();
             out->cells.resize(Cells);
             for (int32_t cell = 0; cell < Cells; ++cell) out->cells[cell] = uint8_t(std::clamp(foam_[cell], 0.0f, 1.0f) * 255.0f);
-            out->wind = wind_; out->drift = WindDrift;
+            out->wind = wind_; out->drift = weather_.drift; out->storm = weather_.storm;
             return out;
         }
     };

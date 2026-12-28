@@ -31,6 +31,7 @@
 #include "common/rt64_wr64_rt_scope.h"
 #include "common/rt64_wr64_water_roundness.h"
 #include "common/rt64_wr64_cloud_coverage_integration.h"
+#include "common/rt64_wr64_sky_detail.h"
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_raster_sky_scope.h"
 #include "common/rt64_wr64_raster_shadow_scope.h"
@@ -978,6 +979,18 @@ namespace RT64 {
             auto &fbPair = workload.fbPairs[f];
             for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
                 auto &proj = fbPair.projections[p];
+                static Wr64SkyDetail wr64SkyDetail;
+                const float wr64Storm = proj.type == Projection::Type::Perspective ? wr64OceanStorm() : 0.0f;
+                // Clip depth of the camera itself; RasterVS moves spray with it.
+                float wr64CameraDepth = 0.0f;
+                if (wr64Storm > 0.0f && proj.transformsIndex < workload.drawData.viewProjTransforms.size() &&
+                    proj.transformsIndex < workload.drawData.viewTransforms.size() && proj.transformsIndex < workload.drawData.rspViewports.size()) {
+                    const hlslpp::float4x4 inverseView = hlslpp::inverse(workload.drawData.viewTransforms[proj.transformsIndex]);
+                    const hlslpp::float4 clip = hlslpp::mul(hlslpp::float4(inverseView[3].xyz, 1.0f), workload.drawData.viewProjTransforms[proj.transformsIndex]);
+                    const auto &viewport = workload.drawData.rspViewports[proj.transformsIndex];
+                    const float depth = float(clip.z) * viewport.scale.z + float(clip.w) * viewport.translate.z;
+                    if (std::isfinite(depth) && depth < 0.0f) wr64CameraDepth = depth;
+                }
                 for (uint32_t d = 0; d < proj.gameCallCount; d++) {
                     GameCall &gameCall = proj.gameCalls[d];
                     auto &callDesc = gameCall.callDesc;
@@ -1009,9 +1022,9 @@ namespace RT64 {
                     // finalized after fullSyncFramebufferPairTiles resolves
                     // them, before the corresponding framebuffer is rendered.
                     callDesc.rdpParams.wr64UiFilter = 0;
-                    callDesc.rdpParams.wr64UiPadding0 = 0;
-                    callDesc.rdpParams.wr64UiPadding1 = 0;
-                    callDesc.rdpParams.wr64UiPadding2 = 0;
+                    callDesc.rdpParams.wr64Shade = 0.0f;
+                    callDesc.rdpParams.wr64SkyU = 0.0f;
+                    callDesc.rdpParams.wr64SkyV = 0.0f;
 
                     // Check if the blender uses a standard fog cycle. We override it and indicate it on
                     // the material for the RT path to use its own fog handling.
@@ -1151,6 +1164,20 @@ namespace RT64 {
                     renderParams.flags = shaderDesc.flags;
 
                     workload.drawData.rdpParams.emplace_back(gameCall.callDesc.rdpParams);
+                    if (proj.type == Projection::Type::Perspective && wr64SkyDetailEnabled())
+                        wr64SkyDetail.mark(gameCall, workload.drawData, workload.drawData.rdpParams.back(), p);
+                    if (wr64Storm > 0.0f) {
+                        // Heavy clouds: the sky darkens most, the course less.
+                        const auto &d = gameCall.callDesc;
+                        const bool sky = wr64RTSkySignature(d.triangleCount, d.colorCombiner.L, d.colorCombiner.H, d.otherMode.L, d.otherMode.H) ||
+                            wr64RTBackdropSignature(d.triangleCount, d.colorCombiner.L, d.colorCombiner.H, d.otherMode.L, d.otherMode.H);
+                        workload.drawData.rdpParams.back().wr64Shade = 1.0f - wr64Storm * (sky ? 0.66f : 0.30f);
+                        auto &spray = workload.drawData.rdpParams.back();
+                        if (!sky && wr64CameraDepth < 0.0f && spray.wr64SkyU == 0.0f && d.otherMode.zCmp() && !d.otherMode.zUpd()) {
+                            spray.wr64SkyU = -3.0e9f;
+                            spray.wr64SkyV = wr64CameraDepth;
+                        }
+                    }
                     workload.drawData.renderParams.emplace_back(renderParams);
                 }
             }
@@ -3090,7 +3117,7 @@ namespace RT64 {
             workload.wr64WaterDetailSeconds = step.seconds;
             workload.wr64WaterDetailDelta = step.delta;
             workload.wr64Wake = wr64ReadWake(RDRAM, size_t(RDRAMSize) + 1, wr64Course);
-            if (wr64Course == 0) workload.wr64OceanFoam = wr64CurrentOceanFoam();
+            if (wr64Course == 0 || wr64Course == 3) workload.wr64OceanFoam = wr64CurrentOceanFoam();
         }
         const auto wr64ReflectionDatum = workload.wr64RasterReflectionScope
             ? wr64ReadPlanarWaterDatum(RDRAM, size_t(RDRAMSize) + 1, wr64Course, wr64Players,

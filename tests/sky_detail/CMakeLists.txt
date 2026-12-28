@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wr64SkyDetailTests LANGUAGES CXX)
+enable_testing()
+get_filename_component(WR64_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+add_executable(wr64_sky_detail_test sky_detail_test.cpp)
+target_compile_features(wr64_sky_detail_test PRIVATE cxx_std_20)
+target_include_directories(wr64_sky_detail_test PRIVATE "${WR64_ROOT}/lib/rt64/src/common")
+add_test(NAME sky_detail COMMAND wr64_sky_detail_test)

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wr64CourseStartTests LANGUAGES CXX)
+enable_testing()
+get_filename_component(WR64_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+add_executable(wr64_course_start_test course_start_test.cpp "${WR64_ROOT}/src/wr64_course_start.cpp")
+target_compile_features(wr64_course_start_test PRIVATE cxx_std_20)
+target_include_directories(wr64_course_start_test PRIVATE "${WR64_ROOT}/include")
+add_test(NAME course_start COMMAND wr64_course_start_test)

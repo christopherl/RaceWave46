@@ -2614,12 +2614,15 @@ namespace RT64 {
                     if (late > Wr64WaterDetailPeriod * 0.5f) late -= Wr64WaterDetailPeriod;
                     if (late < -Wr64WaterDetailPeriod * 0.5f) late += Wr64WaterDetailPeriod;
                     rt->params.capDrift = { rt->capFoam->wind[0], rt->capFoam->wind[1],
-                        float(wr64CapDrift + double(late) * rt->capFoam->drift), 0.0f };
+                        float(wr64CapDrift + double(late) * rt->capFoam->drift), rt->capFoam->storm };
+                    rt->params.waterWind.x = wind[0] * (1.0f + 0.5f * rt->capFoam->storm);
                 }
                 // Use the existing water blend multiplier only for raster sky.
                 // Queued RT workloads keep their original strength even when
                 // the frontend has just switched modes or adjusted the slider.
                 rt->params.strength = rasterSkyScope && !rayScope ? wr64RasterSkyStrength : 1.0f;
+                // Torn water mirrors little of the sky.
+                if (rt->capFoam) rt->params.strength = float(rt->params.strength) * (1.0f - 0.5f * rt->capFoam->storm);
                 rt->params.qualityOptions.z = rasterSkyScope && rayScope ? wr64RasterSkyStrength : 0.0f;
                 rt->skyScopeSeen |= rasterSkyScope || (p.curWorkload->wr64RtSkyReflectionScope &&
                     !wr64D3D12DiagnosticSkyDisabled(wr64RTShaderFormat == RenderShaderFormat::DXIL));
@@ -5613,19 +5616,23 @@ namespace RT64 {
                     std::vector<const RenderPipeline *> readyWaterPipelines;
                     readyWaterPipelines.reserve(rt->waterDraws.size());
                     bool allWaterPipelinesReady = true;
+                    // Native water writes no depth, so of two waves behind each
+                    // other both show. Storm water is opaque: the nearer one wins.
+                    const bool stormWater = rt->capFoam && rt->capFoam->storm > 0.0f;
                     for (uint32_t i : rt->waterDraws) {
+                        const bool writeDepth = stormWater || instanceDrawCallVector[i].triangles.shaderDesc.otherMode.zUpd();
                         auto &triangles = instanceDrawCallVector[i].triangles;
                         const auto &om = triangles.shaderDesc.otherMode;
                         rt->nativeWaterPipelines.push_back(triangles.pipeline);
                         const bool compare = om.zCmp() && om.zMode() != ZMODE_DEC;
                         const bool coverageAdd = om.cvgDst() == CVG_DST_WRAP || om.cvgDst() == CVG_DST_SAVE;
                         const auto *pipeline = rt->rasterReflections
-                            ? wr64RasterReflectionPipelines.get(compare, om.zUpd(), coverageAdd)
+                            ? wr64RasterReflectionPipelines.get(compare, writeDepth, coverageAdd)
                             : rt->rasterShadows
-                            ? wr64RasterShadowPipelines.getWater(shadowWaterMode, compare, om.zUpd(), coverageAdd)
+                            ? wr64RasterShadowPipelines.getWater(shadowWaterMode, compare, writeDepth, coverageAdd)
                             : (rt->rasterSky || rt->raySkyOnly || rt->waterDetailOnly)
-                            ? wr64RasterSkyPipelines.get(compare, om.zUpd(), coverageAdd)
-                            : wr64RTWaterPipelines.get(compare, om.zUpd(), coverageAdd);
+                            ? wr64RasterSkyPipelines.get(compare, writeDepth, coverageAdd)
+                            : wr64RTWaterPipelines.get(compare, writeDepth, coverageAdd);
                         readyWaterPipelines.push_back(pipeline);
                         allWaterPipelinesReady &= pipeline != nullptr;
                     }

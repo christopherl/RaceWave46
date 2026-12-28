@@ -10,6 +10,7 @@ struct Options {
     bool launch = false;
     bool windowed = false;
     int seconds = 0;
+    int course = -1; // Row of Course Select to open directly.
     std::filesystem::path rom;
     std::filesystem::path runtime;
 };

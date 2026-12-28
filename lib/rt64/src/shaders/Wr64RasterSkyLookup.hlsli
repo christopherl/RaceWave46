@@ -1,5 +1,6 @@
 #ifndef WR64_RASTER_SKY_LOOKUP_INCLUDED
 #define WR64_RASTER_SKY_LOOKUP_INCLUDED
+#include "Wr64Clouds.hlsli"
 // Bounded copy of the validated native sky/material lookup. Keep the existing
 // RT shaders untouched while the independent raster capture is tested.
 // Only native sky vertices/materials are read; no ray scene is declared.
@@ -25,6 +26,8 @@ float4 wr64NativeMaterialValues(uint drawIndex, float2 uv, float4 shade,
         }
         tex0 = sampleTexture(om, rp.flags, uv, 0.0f, 0.0f,
             tile, GPUTiles[ri.rdpTileIndex], false, 0);
+        if (sky && rdp.wr64SkyU != 0.0f && rdp.wr64SkyU > WR64_SKY_BACKDROP)
+            tex0 = wr64Clouds(tex0, uv, float2(rdp.wr64SkyU - 0.5f, rdp.wr64SkyV), 5.0f);
     }
     if (renderFlagUsesTexture1(rp.flags) && ri.rdpTileCount > 0) {
         bool hardwareBug = om.cycleType() == G_CYC_1CYCLE;
@@ -61,6 +64,7 @@ float4 wr64NativeMaterialValues(uint drawIndex, float2 uv, float4 shade,
         blender.fogColor = rdp.fogColor;
         blender.shadeAlpha = shade.a;
         color = Blender::run(om, rp.flags, blender, color, false);
+        if (rdp.wr64Shade > 0.0f) color.rgb *= rdp.wr64Shade * lerp(float3(0.72f, 0.96f, 1.16f), 1.0f, rdp.wr64Shade);
     }
     return saturate(color);
 }

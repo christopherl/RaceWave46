@@ -1,4 +1,5 @@
 #include "wr64_editions.hpp"
+#include "wr64_course_start.hpp"
 
 #include <charconv>
 #include <stdexcept>
@@ -68,6 +69,12 @@ Options parse_options(int argc, char** argv, const std::filesystem::path& defaul
         else if (item == "--launch") { result.launch = true; result.launcher = false; }
         else if (item == "--runtime-dir") result.runtime = std::filesystem::absolute(std::filesystem::u8path(argument(i)));
         else if (item == "--rom") result.rom = std::filesystem::u8path(argument(i));
+        else if (item == "--course") {
+            result.course = wr64::course_start::find(argument(i));
+            if (result.course < 0) throw std::runtime_error("Unknown course. Use a name such as \"marine\" or \"sunset bay\".");
+            result.launch = true;
+            result.launcher = false;
+        }
         else if (item == "--windowed") result.windowed = true;
         else if (item == "--seconds") {
             const auto value = argument(i);

@@ -33,6 +33,16 @@ LIBRARY_EXPORT void RasterVS(const RenderParams rp, in float4 iPosition, in floa
         ndcPos.z = instanceRDPParams[instanceIndex].primDepth.x * ndcPos.w;
     }
 
+    // Storm water hides what is behind it, but spray stands with its foot in
+    // the water: compare it as if it were a little closer to the viewer.
+    if (!renderFlagRect(rp.flags)) {
+        const uint sprayIndex = instanceRenderIndices[gConstants.renderIndex].instanceIndex;
+        if (instanceRDPParams[sprayIndex].wr64SkyU < -2.5e9f && ndcPos.w > 1.0f) {
+            const float closer = min(130.0f, ndcPos.w * 0.45f);
+            ndcPos.z = max(ndcPos.z + instanceRDPParams[sprayIndex].wr64SkyV * closer / (ndcPos.w - closer), 0.0f);
+        }
+    }
+
     oPosition = ndcPos;
     oUV = iUV;
     oSmoothColor = iColor;

@@ -11,6 +11,7 @@
 #include "Library.hlsli"
 #include "Random.hlsli"
 #include "TextureSampler.hlsli"
+#include "Wr64Clouds.hlsli"
 
 [[vk::push_constant]] ConstantBuffer<RasterParams> gConstants : register(b0, space0);
 
@@ -147,6 +148,11 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
             instanceRDPParams[instanceIndex].wr64UiFilter);
     }
     
+    const float skyU = instanceRDPParams[instanceIndex].wr64SkyU;
+    [branch] if (skyU != 0.0f && skyU > WR64_SKY_BACKDROP)
+        texVal0 = wr64Clouds(texVal0, vertexUV, float2(skyU - 0.5f, instanceRDPParams[instanceIndex].wr64SkyV),
+            max(length(ddxVertexUV), length(ddyVertexUV)));
+    
     if (renderFlagUsesTexture1(rp.flags)) {
         const bool oneCycleHardwareBug = (otherMode.cycleType() == G_CYC_1CYCLE);
         const uint globalTileIndex = instanceRenderIndices[gConstants.renderIndex].rdpTileIndex + (oneCycleHardwareBug ? tileIndex0 : tileIndex1);
@@ -241,6 +247,12 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
     blInputs.fogColor = instanceRDPParams[instanceIndex].fogColor;
     blInputs.shadeAlpha = shadeColor.a;
     resultColor = Blender::run(otherMode, rp.flags, blInputs, combinerColor, false);
+    if (skyU <= WR64_SKY_BACKDROP && skyU > -1.5e9f) resultColor.rgb = wr64Backdrop(resultColor.rgb, vertexPosition.xy);
+    const float shade = instanceRDPParams[instanceIndex].wr64Shade;
+    if (shade > 0.0f) {
+        resultColor.rgb *= shade * lerp(float3(0.72f, 0.96f, 1.16f), 1.0f, shade);
+        [branch] if (skyU != 0.0f && skyU > WR64_SKY_BACKDROP) resultColor.rgb += wr64StormGap(vertexUV, float2(skyU - 0.5f, instanceRDPParams[instanceIndex].wr64SkyV));
+    }
     resultAlpha = 1.0f;
     
     // When using alpha blending, we store the blending factor into the dedicated output so the main one can be used for coverage.

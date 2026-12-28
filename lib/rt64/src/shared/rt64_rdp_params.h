@@ -21,9 +21,11 @@ namespace interop {
         int convertK[6];
         // Per draw, not per texture: a shared texture can also appear in 3D.
         uint wr64UiFilter;
-        uint wr64UiPadding0;
-        uint wr64UiPadding1;
-        uint wr64UiPadding2;
+        float wr64Shade; // Darkens a world draw in a storm; zero leaves it alone.
+        // Clouds: whole tiles the texture has scrolled, plus a half in U. Zero
+        // in U leaves a draw alone; see Wr64Clouds.hlsli.
+        float wr64SkyU;
+        float wr64SkyV;
     };
 #ifdef HLSL_CPU
 };

@@ -51,6 +51,8 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 | --- | --- |
 | **Water Detail** | Fine ripples, livelier glints and light foam in each course's own water colors. Off by default; wave shape and handling stay the same. |
 | **Dolphin Park Ocean (Trial)** | Replaces the waves of Dolphin Park with a simulated ocean with surf, drifting whitecaps and occasional high waves. Jet skis and wakes react to it. Off by default; other courses never change. |
+| **Marine Fortress Storm (Trial)** | Adds high, steep storm waves on top of the course's own, with almost black water, glowing crests, torn foam and a darker sky. Nearer waves hide those behind them. Jet skis react to it. Off by default; other courses never change. |
+| **Sky Detail** | Enhanced gives the clouds of every course fine structure, frayed edges and light, and smooths the sky behind them. Shapes, colors and drift stay those of the course. |
 | **Water Reflections** | Original, Rasterized or Ray Traced rendering. The added methods reflect scenery and objects on the water. |
 | **Independent Sky Reflections** | A separate switch and choice of Rasterized or Ray Traced reflections for the sky and celestial effects. |
 | **Shadows** | Original, Rasterized or Ray Traced shadows, with work covering course worlds, introductions and the ending. |
@@ -153,3 +155,11 @@ These credits acknowledge the upstream work and writing used by RaceWave46; they
 Useful reports should include the course and game mode, what happened, how to reproduce it, the release version, GPU and driver, selected graphics API, resolution and relevant enhancement settings. A short video or screenshot is especially helpful for rendering issues. Please do not attach ROMs, account credentials or personal tokens.
 
 RaceWave46 is an unofficial fan project and is not affiliated with or endorsed by Nintendo.
+
+## Opening a course directly
+
+`WaveRace64Recompiled.exe --course marine` skips the menus and opens a time trial there. Names: `dolphin`, `sunny`, `sunset`, `drake`, `marine`, `port`, `twilight`, `glacier`, `southern`.
+
+## Repainted scenery textures
+
+`tools/scenery_textures/paint.py` paints grass, sand, stone, wood, metal and ice over the bundled HD textures at 16x native size, `pack.py` wraps the result as a mod. Place it above Wave Race HD Textures under **Settings > Mods**.

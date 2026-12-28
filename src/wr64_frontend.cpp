@@ -52,6 +52,7 @@
 #include "common/rt64_wr64_fxaa.h"
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_cloud_coverage_settings.h"
+#include "common/rt64_wr64_sky_detail_settings.h"
 #include "common/rt64_wr64_wave_distance.h"
 #include "common/rt64_wr64_ui_filter_diagnostics.h"
 #include "common/rt64_wr64_rt_diagnostics.h"
@@ -72,6 +73,7 @@
 std::vector<recomp::GameEntry> supported_games{};
 extern SDL_Window* window;
 extern std::atomic_bool wr64OceanSwellEnabled;
+extern std::atomic_bool wr64MarineStormEnabled;
 
 namespace wr64::frontend {
 namespace {
@@ -706,6 +708,13 @@ void configure() {
                 recomp::config::OptionChangeContext) {
                 wr64OceanSwellEnabled.store(std::get<bool>(value), std::memory_order_relaxed);
             });
+        enhancementsConfig.add_bool_option("marine_storm", "Marine Fortress Storm (Trial)",
+            "Raises a storm around Marine Fortress: high, steep seas on top of the course's own waves, almost black water, glowing crests and foam torn by the wind. Jet skis react to the waves, so races there become harder. Other courses are never changed.\n\nThe look requires Direct3D 12. Applies immediately.", false);
+        enhancementsConfig.add_option_change_callback("marine_storm",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                wr64MarineStormEnabled.store(std::get<bool>(value), std::memory_order_relaxed);
+            });
         enhancementsConfig.add_enum_option("water_reflections", "Water Reflections",
             "Original uses the game's original water rendering. Rasterized and Ray Traced require Direct3D 12. Ray Traced also requires compatible ray-tracing hardware. Rasterized provides scenery and object reflections without hardware ray tracing, on all courses and Dolphin Park's opening. Sky Reflections is a separate choice.\n\nTwo-player reflections require Enhanced visual detail before loading the race. Unavailable saved choices use Original rendering until their requirements are met.",
             {{0u, "Original"}, {3u, "Rasterized"}, {1u, "RayTraced", "Ray Traced"}}, 0u);
@@ -770,6 +779,14 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::setWr64FarWaterDistanceMode(std::get<uint32_t>(value));
+            });
+        enhancementsConfig.add_enum_option("sky_detail", "Sky Detail",
+            "Enhanced gives the clouds of every course fine structure, frayed edges and light, and smooths the sky behind them. Shapes, colors and drift stay those of the course. Applies immediately.",
+            {{0u, "Original"}, {1u, "Enhanced"}}, 1u);
+        enhancementsConfig.add_option_change_callback("sky_detail",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64SkyDetail(std::get<uint32_t>(value) == 1U);
             });
         enhancementsConfig.add_enum_option("cloud_coverage", "Cloud coverage",
             "Extended draws clouds beyond their original boundary. Applies immediately where clouds are present. In two-player races, Enhanced visual detail restores the cloud layers this setting extends.",

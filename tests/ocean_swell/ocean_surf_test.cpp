@@ -91,5 +91,31 @@ int main() {
     one.cells.assign(Wr64Ocean::Cells, 0); one.cells[Wr64OceanSwell::cell(3, 4)] = 200;
     const auto p = Wr64OceanSwell::position(3, 4);
     require(std::fabs(one.at(p[0], p[1]) - 200.0f) < 1.0f && one.at(p[0] + 70.0f, p[1]) == 0.0f, "foam lies where its cell is");
+    // The storm is rougher and whiter, yet still within the game's range.
+    Wr64Ocean storm(Wr64Ocean::stormy());
+    storm.coast(island, 0.0f, 0.0f, 0.0f);
+    require(storm.surfCells() == 0, "no beach breakers against walls");
+    float stormHighest = 0, stormJump = 0;
+    double white = 0;
+    last.clear();
+    for (int i = 0; i < 1000; ++i) {
+        const auto &h = storm.update(0.05f, 3000.0f, 3000.0f);
+        for (int cell = 0; cell < Wr64Ocean::Cells; ++cell) {
+            require(std::isfinite(h[cell]), "sound storm");
+            stormHighest = std::max(stormHighest, std::fabs(h[cell]));
+            if (!last.empty()) stormJump = std::max(stormJump, std::fabs(h[cell] - last[cell]));
+            if (i >= 200) white += storm.foam()[cell];
+        }
+        last = h;
+    }
+    white /= 800.0 * Wr64Ocean::Cells;
+    std::cout << "storm highest " << stormHighest << " jump " << stormJump << " foam " << white << '\n';
+    require(stormHighest > highest * 0.9f && stormHighest < 125.0f && stormJump < 20.0f, "storm range");
+    require(white > 0.05 && white < 0.35 && storm.publishable()->storm == 1.0f, "storm foam");
+    require(wr64OceanStorm() == 0.0f, "no storm unless published");
+    wr64PublishOceanFoam(storm.publishable());
+    require(wr64OceanStorm() == 1.0f, "a published storm darkens the course");
+    wr64PublishOceanFoam({});
+    require(wr64OceanStorm() == 0.0f, "and ends with it");
     std::cout << "PASS\n";
 }

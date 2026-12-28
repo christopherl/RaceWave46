@@ -22,6 +22,7 @@ instruction = [
     { func = "func_i4_802C5CDC", vram = 0x802C6374, value = 0x24E7012B },
 ]
 hook = [
+    { func = "SysUtils_UpdateControllers", before_vram = 0x8004A2F0, text = "{ extern void wr64_course_start_pads(uint8_t*); wr64_course_start_pads(rdram); }" },
     { func = "func_80050F8C", before_vram = 0x800511D0, text = "{ extern void wr64_ocean_swell_before_step(uint8_t*); wr64_ocean_swell_before_step(rdram); }" },
     { func = "func_80050F8C", before_vram = 0x800511D8, text = "{ extern void wr64_ocean_swell_after_step(uint8_t*, uint32_t); wr64_ocean_swell_after_step(rdram, (uint32_t)MEM_W(0X1C, ctx->r29) != 0x80192420U); }" },
     { func = "func_8004F9E0", before_vram = 0x8004F9E0, text = "{ extern void wr64_ocean_swell_reset(void); wr64_ocean_swell_reset(); }" },

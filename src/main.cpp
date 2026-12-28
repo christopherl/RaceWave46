@@ -30,6 +30,7 @@
 #include "wr64_frontend.hpp"
 #include "wr64_input.hpp"
 #include "wr64_editions.hpp"
+#include "wr64_course_start.hpp"
 #include "wr64_game_rumble.hpp"
 #include "wr64_controller_smoke.hpp"
 #include "wr64_ghost.hpp"
@@ -208,6 +209,7 @@ int main(int argc, char** argv) {
     const bool windowed = options.windowed;
 #endif
     const std::filesystem::path runtime_path = options.runtime;
+    wr64::course_start::request(options.course);
 
     wr64_forensic_initialize();
     wr64::window::set_enabled(windowed);

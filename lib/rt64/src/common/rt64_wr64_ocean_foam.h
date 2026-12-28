@@ -21,6 +21,7 @@ namespace RT64 {
         std::vector<uint8_t> cells;
         std::array<float, 2> wind{};
         float drift = 0.0f; // Units per second along the wind.
+        float storm = 0.0f; // Share of the dark storm look, 0 to 1.
 
         float at(float x, float z) const {
             if (cells.size() != size_t(Columns * Rows)) return 0.0f;
@@ -43,5 +44,9 @@ namespace RT64 {
     inline std::shared_ptr<const Wr64OceanFoam> wr64CurrentOceanFoam() {
         const std::scoped_lock lock(wr64OceanFoamMutex);
         return wr64OceanFoamCurrent;
+    }
+    inline float wr64OceanStorm() {
+        const std::scoped_lock lock(wr64OceanFoamMutex);
+        return wr64OceanFoamCurrent ? wr64OceanFoamCurrent->storm : 0.0f;
     }
 }

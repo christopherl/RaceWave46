@@ -44,7 +44,9 @@ float wr64CapCell(int2 cell) {
 
 // Whitecaps and surf of the simulated ocean: solid while fresh, then torn
 // into streaks that lie along the wind and travel with it.
-float wr64OceanFoam(float2 p, float2 slope, float footprint) {
+// near returns how close breaking water is, without the streaks.
+float wr64OceanFoam(float2 p, float2 slope, float footprint, out float near) {
+    near = 0.0f;
     const float2 wind = wr64CapDrift.xy;
     const float2 q = float2(dot(p, wind) - wr64CapDrift.z, dot(p, float2(-wind.y, wind.x)));
     // Bend the cells' straight edges out of sight.
@@ -58,6 +60,7 @@ float wr64OceanFoam(float2 p, float2 slope, float footprint) {
         lerp(wr64CapCell(cell + int2(0, 1)), wr64CapCell(cell + int2(1, 1)), f.x), f.y);
     const float2 rim = min(local, float(WR64_CAP_WINDOW - 1) - local);
     cover *= saturate(min(rim.x, rim.y) / 8.0f);
+    near = cover;
     if (cover < 0.03f) return 0;
     // Broad windrows carry on where the fine lace is too small to see.
     const float broadFade = saturate(1.8f - footprint * 0.045f);
@@ -89,7 +92,15 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
     const float seconds = wr64WaterDetailOptions.y;
     const float turn = 6.2831853f;
     const float light = dot(color.rgb, float3(0.299f, 0.587f, 0.114f));
-    float foam = 0.0f;
+    float foam = 0.0f, foamLight = light;
+    const float storm = wr64CapMap.w > 0.0f ? saturate(wr64CapDrift.w) : 0.0f;
+    [branch] if (storm > 0.0f) {
+        // Deep, almost black water.
+        const float3 deep = float3(0.008f, 0.026f, 0.044f) + light * float3(0.060f, 0.130f, 0.175f);
+        color.rgb = lerp(color.rgb, deep, storm * 0.88f);
+        alpha.a = lerp(alpha.a, 1.0f, storm); // Waves hide what is behind them.
+        foamLight = lerp(light, 0.52f, storm);
+    }
 
     if (wr64FoamMap.w > 0.0f) {
         const float2 map = wr64FoamSample(p + detail.slope * 22.0f);
@@ -112,7 +123,26 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
         }
     }
 
-    [branch] if (wr64CapMap.w > 0.0f) foam = max(foam, wr64OceanFoam(p, detail.slope, detail.footprint) * amount);
+    [branch] if (wr64CapMap.w > 0.0f) {
+        float near;
+        foam = max(foam, wr64OceanFoam(p, detail.slope, detail.footprint, near) * amount);
+        [branch] if (storm > 0.0f) {
+            // Light finds its way through the thin water where a crest breaks:
+            // teal right under the foam and down the face turned to the viewer.
+            const float facing = smoothstep(-0.12f, 0.38f, dot(n.xz, v.xz) * rsqrt(max(dot(v.xz, v.xz), 1e-6f)));
+            const float crest = smoothstep(0.05f, 0.20f, detail.crest) * 0.30f * detail.distanceFade;
+            const float breaking = smoothstep(0.03f, 0.50f, near);
+            const float grain = 0.45f + 0.9f * saturate(dot(detail.slope, detail.slope) * 12.0f);
+            color.rgb += storm * saturate(breaking + crest) * facing * grain * float3(0.012f, 0.215f, 0.215f);
+            // Torn off by the wind, fine spray hangs over it as a pale veil.
+            const float2 along = wr64CapDrift.xy;
+            const float2 q = float2(dot(p, along) - wr64CapDrift.z * 2.6f, dot(p, float2(-along.y, along.x)));
+            const float2 veil = wr64FoamNoise2(q * float2(0.0065f, 0.017f) + 31.0f);
+            const float spray = saturate(near * 1.5f) * smoothstep(0.30f, 0.85f, veil.x * 0.65f + veil.y * 0.35f) * storm * 0.42f;
+            color.rgb = lerp(color.rgb, float3(0.36f, 0.45f, 0.53f), spray);
+            alpha.a = lerp(alpha.a, 1.0f, spray);
+        }
+    }
 
     const float3 sun = wr64WaterSun.xyz;
     if (wr64WaterSun.w > 0.0f) {
@@ -122,7 +152,8 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
         const float against = saturate(dot(look, toSun) * 0.6f + 0.4f);
         const float thin = smoothstep(0.012f, 0.11f, detail.crest) * detail.distanceFade;
         const float facing = saturate(0.45f + 2.2f * dot(n.xz, v.xz));
-        const float glow = thin * facing * against * against * wr64WaterSun.w * amount * (1.0f - foam);
+        // Storm clouds hide the sun.
+        const float glow = thin * facing * against * against * wr64WaterSun.w * amount * (1.0f - foam) * (1.0f - storm);
         const float dark = saturate(1.7f - 1.7f * light);
         color.rgb += glow * dark * (light * 1.5f + 0.04f) * float3(0.10f, 1.0f, 0.78f) * wr64WaterSunColor.rgb;
 
@@ -153,9 +184,9 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
     if (foam > 0.0f) {
         // Foam takes the light of the water around it, so dusk stays dusky.
         // Its bubbles hide the water's own blue.
-        const float3 tint = lerp(color.rgb * 1.3f, (light * 1.3f + 0.2f).xxx, 0.88f);
+        const float3 tint = lerp(color.rgb * 1.3f, (foamLight * 1.3f + lerp(0.2f, 0.12f, storm)).xxx, 0.88f);
         // The reflected sky still goes on top and turns plain white lilac.
-        color.rgb = lerp(color.rgb, saturate(tint) * float3(1.0f, 0.99f, 0.93f), foam * 0.92f);
+        color.rgb = lerp(color.rgb, saturate(tint) * lerp(float3(1.0f, 0.99f, 0.93f), float3(0.92f, 0.98f, 1.0f), storm), foam * 0.92f);
         alpha.a = lerp(alpha.a, 1.0f, foam * 0.85f);
     }
     color.rgb = saturate(color.rgb);
