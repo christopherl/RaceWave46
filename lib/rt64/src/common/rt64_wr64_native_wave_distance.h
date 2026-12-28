@@ -228,6 +228,154 @@ namespace RT64 {
         return true;
     }
 
+    // Replace the flat fan by the continued wave lattice. The plan has already
+    // matched every native vertex to its lattice cell and proven the winding.
+    template<typename Draw>
+    bool wr64CommitOceanField(Draw &draw, const Wr64NativeWaveDistanceView &plan,
+        const Wr64WaveDistanceSnapshot &snapshot, uint32_t farMode, uint32_t &first, uint32_t &triangles) {
+        const auto &field = snapshot.ocean;
+        if (!field || !plan.valid || plan.owner || draw.wr64Ocean.field || field->nativeRings != int32_t(plan.rings) ||
+            plan.sources.empty()) return false;
+        const size_t count = draw.posFloats.size() / 3;
+        if (draw.posFloats.size() != count * 3 || draw.velFloats.size() != count * 3 ||
+            draw.tcFloats.size() != count * 2 || draw.tcVelFloats.size() != count * 2 || draw.normColBytes.size() != count * 4 ||
+            draw.viewProjIndices.size() != count || draw.worldIndices.size() != count || draw.fogIndices.size() != count ||
+            draw.lightIndices.size() != count || draw.lightCounts.size() != count || draw.lookAtIndices.size() != count ||
+            draw.vertexSegmentedAddresses.size() != count || draw.wr64WaterProducerKeys.size() != count ||
+            draw.wr64WaterFieldInfo.size() != count * 4 || draw.wr64WaterFieldPrevPosShiftX.size() != count ||
+            draw.wr64WaterFieldPrevTcShiftZ.size() != count || (!draw.wr64WaterVertexMask.empty() && draw.wr64WaterVertexMask.size() != count)) return false;
+
+        const int32_t rings = field->nativeRings, extent = field->extent;
+        const uint32_t source = plan.sources.front();
+        std::vector<uint32_t> vertexOf(field->height.size(), UINT32_MAX);
+        Wr64OceanDraw ocean;
+        ocean.field = field; ocean.tide = snapshot.tide;
+        std::vector<uint32_t> faces(plan.faces.begin(), plan.faces.begin() + 6U * plan.rings * plan.rings * 3U);
+        {
+            std::vector<uint32_t> primary = faces;
+            std::sort(primary.begin(), primary.end());
+            primary.erase(std::unique(primary.begin(), primary.end()), primary.end());
+            for (uint32_t v : primary) {
+                const auto &node = snapshot.nodes[(draw.vertexSegmentedAddresses[v] - snapshot.sourceAddress) / 16U];
+                ocean.cells.push_back({v, node.q, node.r});
+                vertexOf[field->index(node.q, node.r)] = v;
+            }
+        }
+        if (draw.wr64WaterVertexMask.empty()) draw.wr64WaterVertexMask.assign(count, 0);
+        const auto place = [&](uint32_t v, int32_t q, int32_t r) {
+            // Interior cells keep the exact native height.
+            if (wr64OceanRing(q, r) > rings - 5) draw.posFloats[v * 3 + 1] = float(ocean.tide) + field->at(q, r);
+            const auto tc = field->texcoord(q, r);
+            draw.tcFloats[v * 2] = tc[0]; draw.tcFloats[v * 2 + 1] = tc[1];
+        };
+        const auto append = [&](float x, float y, float z) {
+            const uint32_t vertex = uint32_t(draw.posFloats.size() / 3);
+            draw.posFloats.insert(draw.posFloats.end(), {x, y, z});
+            draw.velFloats.insert(draw.velFloats.end(), {0, 0, 0});
+            draw.tcFloats.insert(draw.tcFloats.end(), {16.0f, 16.0f}); draw.tcVelFloats.insert(draw.tcVelFloats.end(), {0, 0});
+            const uint8_t alpha = uint8_t(draw.normColBytes[source * 4 + 3]);
+            draw.normColBytes.insert(draw.normColBytes.end(), {0, 127, 0, alpha});
+            draw.viewProjIndices.push_back(draw.viewProjIndices[source]); draw.worldIndices.push_back(draw.worldIndices[source]);
+            draw.fogIndices.push_back(draw.fogIndices[source]); draw.lightIndices.push_back(draw.lightIndices[source]);
+            draw.lightCounts.push_back(draw.lightCounts[source]); draw.lookAtIndices.push_back(draw.lookAtIndices[source]);
+            draw.vertexSegmentedAddresses.push_back(draw.vertexSegmentedAddresses[source]); draw.wr64WaterProducerKeys.push_back(0);
+            draw.wr64WaterVertexMask.push_back(6); draw.wr64WaterFieldInfo.insert(draw.wr64WaterFieldInfo.end(), {0, 0, 0, 0});
+            draw.wr64WaterFieldPrevPosShiftX.emplace_back(0.0f); draw.wr64WaterFieldPrevTcShiftZ.emplace_back(0.0f);
+            return vertex;
+        };
+        for (const auto &cell : ocean.cells) place(cell.vertex, cell.q, cell.r);
+        for (int32_t r = -extent; r <= extent; ++r)
+            for (int32_t q = std::max(-extent, r - extent); q <= std::min(extent, r + extent); ++q) {
+                if (wr64OceanRing(q, r) <= rings) continue;
+                const uint32_t v = append(float(plan.centerX) + Wr64OceanField::x(q, r), 0.0f, float(plan.centerZ) + Wr64OceanField::z(r));
+                vertexOf[field->index(q, r)] = v;
+                ocean.cells.push_back({v, q, r});
+                place(v, q, r);
+            }
+        const auto face = [&](uint32_t a, uint32_t b, uint32_t c) {
+            const auto p = [&](uint32_t v, uint32_t axis) { return double(draw.posFloats[size_t(v) * 3 + axis]); };
+            const double area = (p(b, 0) - p(a, 0)) * (p(c, 2) - p(a, 2)) - (p(b, 2) - p(a, 2)) * (p(c, 0) - p(a, 0));
+            if (area < 0) faces.insert(faces.end(), {a, b, c});
+            else faces.insert(faces.end(), {a, c, b});
+        };
+        const auto lattice = [&](int32_t q0, int32_t r0, int32_t q1, int32_t r1, int32_t q2, int32_t r2) {
+            const int32_t outer = std::max({wr64OceanRing(q0, r0), wr64OceanRing(q1, r1), wr64OceanRing(q2, r2)});
+            if (outer <= rings || outer > extent) return;
+            face(vertexOf[field->index(q0, r0)], vertexOf[field->index(q1, r1)], vertexOf[field->index(q2, r2)]);
+        };
+        for (int32_t r = -extent; r < extent; ++r) for (int32_t q = -extent; q <= extent; ++q) {
+            lattice(q, r, q + 1, r, q + 1, r + 1);
+            lattice(q, r, q + 1, r + 1, q, r + 1);
+        }
+        // Flat water continues from the faded rim to the selected distance.
+        std::vector<uint32_t> rim;
+        {
+            int32_t q = extent, r = 0;
+            static constexpr int32_t walk[6][2] = {{0, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, 0}, {1, 1}};
+            for (const auto &direction : walk) for (int32_t i = 0; i < extent; ++i) {
+                rim.push_back(vertexOf[field->index(q, r)]);
+                q += direction[0]; r += direction[1];
+            }
+        }
+        const double farScale = std::max(2.0, wr64FarWaterRingScale(farMode, 4) * double(rings) / double(extent));
+        const double scales[2] = {1.0 + (farScale - 1.0) * 0.3, farScale};
+        std::vector<uint32_t> inner = rim;
+        for (double scale : scales) {
+            std::vector<uint32_t> outer;
+            for (uint32_t v : rim) {
+                const float x = float(plan.centerX + scale * (double(draw.posFloats[size_t(v) * 3]) - plan.centerX));
+                const float z = float(plan.centerZ + scale * (double(draw.posFloats[size_t(v) * 3 + 2]) - plan.centerZ));
+                outer.push_back(append(x, float(ocean.tide), z));
+            }
+            for (size_t i = 0; i < rim.size(); ++i) {
+                const size_t n = (i + 1) % rim.size();
+                face(inner[i], inner[n], outer[n]);
+                face(inner[i], outer[n], outer[i]);
+            }
+            ocean.outer.insert(ocean.outer.end(), outer.begin(), outer.end());
+            inner = std::move(outer);
+        }
+        first = uint32_t(draw.faceIndices.size()); triangles = uint32_t(faces.size() / 3);
+        draw.faceIndices.insert(draw.faceIndices.end(), faces.begin(), faces.end());
+        draw.wr64Ocean = std::move(ocean);
+        return true;
+    }
+
+    // Last writer of the sheet's motion: each cell only changes its height.
+    template<typename Workloads, typename Mapping>
+    bool wr64FinalizeOceanField(Workloads &workloads, uint32_t index, const Mapping &mapping) {
+        if (index >= workloads.size()) return false;
+        auto &draw = workloads[index].drawData;
+        const auto &ocean = draw.wr64Ocean;
+        if (!ocean.field) return false;
+        const Wr64OceanDraw *previous = nullptr;
+        std::array<int32_t, 2> moved{};
+        if (mapping.mapped && mapping.prevWorkloadIndex < workloads.size()) {
+            const auto &candidate = workloads[mapping.prevWorkloadIndex].drawData.wr64Ocean;
+            if (candidate.field && candidate.field->serial == ocean.field->serial && candidate.field->extent == ocean.field->extent) {
+                moved = Wr64OceanField::step(candidate.field->column, candidate.field->row, ocean.field->column, ocean.field->row);
+                if (wr64OceanRing(moved[0], moved[1]) <= 6) previous = &candidate;
+            }
+        }
+        const auto still = [&](uint32_t v) {
+            for (uint32_t c = 0; c < 3; ++c) draw.velFloats[size_t(v) * 3 + c] = 0.0f;
+            for (uint32_t c = 0; c < 2; ++c) draw.tcVelFloats[size_t(v) * 2 + c] = 0.0f;
+            for (uint32_t c = 0; c < 4; ++c) draw.wr64WaterFieldInfo[size_t(v) * 4 + c] = 0;
+        };
+        for (const auto &cell : ocean.cells) {
+            still(cell.vertex);
+            const int32_t q = cell.q + moved[0], r = cell.r + moved[1];
+            if (!previous || !previous->field->contains(q, r)) continue;
+            const auto tc = previous->field->texcoord(q, r);
+            draw.velFloats[size_t(cell.vertex) * 3 + 1] = draw.posFloats[size_t(cell.vertex) * 3 + 1] -
+                (float(previous->tide) + previous->field->at(q, r));
+            for (uint32_t c = 0; c < 2; ++c)
+                draw.tcVelFloats[size_t(cell.vertex) * 2 + c] = draw.tcFloats[size_t(cell.vertex) * 2 + c] - tc[c];
+        }
+        for (uint32_t v : ocean.outer) still(v);
+        return true;
+    }
+
     template<typename Draw>
     Wr64WaveDistanceSurface wr64NativeWaveSurface(const Draw &draw, const Wr64NativeWaveDistanceView &view) {
         Wr64WaveDistanceSurface out;

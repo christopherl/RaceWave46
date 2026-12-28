@@ -81,6 +81,19 @@ float wr64RasterShadowCoverage(float3 worldPosition, float3 normal, bool water) 
         ? abs(dot(normal * rsqrt(normalLength), wr64ShadowMapLight.xyz)) : 1;
     const float bias = max(wr64ShadowMapOptions.y, 0) * (1 + 2 * (1 - saturate(facing)));
     float covered = 0;
+    [branch] if (water) {
+        // Most water is unshadowed. Thirteen single taps over the filter's
+        // whole reach find that out before the 36 taps of the soft filter.
+        const float3 receiver = float3(uv, ndc.z - bias);
+        const float2 texel = uv * float2(width, height);
+        float any13 = 0;
+        [unroll] for (int j = -1; j <= 1; ++j)
+            [unroll] for (int i = -1; i <= 1; ++i)
+                any13 += wr64RasterShadowCompare(int2(floor(texel + float2(i, j) * 3.4f)), receiver, depthGradient, width, height);
+        [unroll] for (int k = 0; k < 4; ++k)
+            any13 += wr64RasterShadowCompare(int2(floor(texel + float2((k & 1) * 2 - 1, (k & 2) - 1) * 1.6f)), receiver, depthGradient, width, height);
+        if (any13 == 0) return 0;
+    }
     // Wider water filtering preserves the deliberately soft surface layer.
     const float radius = water ? 2.5f : 1.0f;
     [unroll] for (int y = -1; y <= 1; ++y) {

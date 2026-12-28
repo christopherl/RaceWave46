@@ -263,10 +263,120 @@ std::vector<std::vector<Triangle>> round(const std::vector<Triangle>& triangles,
     }
     return result;
 }
+
+// ---- The near hand: eight triangles forming a prism around the handlebar.
+// Its painted texture already shows four fingers side by side along x, the
+// back of the hand at high y and the palm at low y, in every rider's file. The
+// surface is reshaped to match, while each point keeps its texture coordinates.
+std::vector<std::vector<Triangle>> fist(const std::vector<Triangle>& triangles) {
+    constexpr int N = 12; // Three steps per finger, on the painted gaps.
+    std::set<Key> corners;
+    for (const auto& t : triangles) for (const auto& v : t) corners.insert(v.position);
+    if (triangles.size() != 8 || corners.size() != 6) return {};
+    std::vector<Key> byX(corners.begin(), corners.end()); // Key order starts with x.
+    if (byX[4][0] - byX[3][0] < 15) return {};
+    // Prism corner as weights: ridge, side (-1 palm, 1 back), end (-1 wrist, 1 knuckles).
+    struct Corner { int ridge, side, end; };
+    std::map<Key, Corner> role;
+    const auto at = [&](int i) { return Vec{double(byX[i][0]), double(byX[i][1]), double(byX[i][2])}; };
+    std::sort(byX.begin(), byX.begin() + 4, [](const Key& a, const Key& b) { return a[2] < b[2]; });
+    for (int end = 0; end < 2; ++end) if (byX[end * 2][1] > byX[end * 2 + 1][1]) std::swap(byX[end * 2], byX[end * 2 + 1]);
+    if (byX[4][2] > byX[5][2]) std::swap(byX[4], byX[5]);
+    if (byX[2][2] - byX[1][2] < 20 || byX[5][2] - byX[4][2] < 20 || byX[1][1] - byX[0][1] < 10 || byX[3][1] - byX[2][1] < 10) return {};
+    for (int i = 0; i < 4; ++i) role[byX[i]] = {0, i & 1 ? 1 : -1, i & 2 ? 1 : -1};
+    for (int i = 4; i < 6; ++i) role[byX[i]] = {1, 0, i == 5 ? 1 : -1};
+
+    const auto smooth = [](double lo, double hi, double v) {
+        v = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
+        return v * v * (3 - 2 * v);
+    };
+    const auto shape = [&](double across, double side, double end) {
+        // Height and length of the section at this finger; it closes at the
+        // little finger, where the prism only had an edge.
+        const double close = std::sqrt(std::max(0.0, 1 - std::pow(across, 6)));
+        const double rim = 0.86 + 0.14 * smooth(0, 0.2, across);
+        const double height = close * rim * (1 - 0.2 * across), length = rim * (0.72 + 0.28 * close) * (1 - 0.1 * across);
+        const double reach = std::max(std::abs(side), std::abs(end));
+        double round = 1;
+        if (reach > 0) round = reach / std::pow(std::pow(std::abs(side), 2.8) + std::pow(std::abs(end), 2.8), 1 / 2.8);
+        // Gaps between the fingers, deepest at the knuckles and fingertips.
+        const double phase = std::cos(across * 8 * 3.14159265358979323846);
+        const double gap = across > 0.1 && across < 0.9 ? std::max(0.0, phase) : 0;
+        const double fingers = side > 0 ? smooth(0.0, 0.7, end) : smooth(-0.15, 0.3, end);
+        // Fold between the curled fingertips and the palm.
+        const double fold = smooth(0.35, 0.9, -side) * std::exp(-std::pow((end + 0.12) / 0.16, 2)) * smooth(0.1, 0.35, across);
+        const double knuckle = 0.06 * smooth(0.2, 0.8, side) * std::exp(-std::pow((end - 0.6) / 0.3, 2)) * std::max(0.0, -phase);
+        const double radius = 1.06 * round * (1 - 0.17 * gap * fingers * reach - 0.2 * fold + knuckle);
+
+        const double w = (end * radius * length + 1) / 2, v = std::clamp((end + 1) / 2, 0.0, 1.0);
+        const auto mix = [](Vec a, Vec b, double t) { return a * (1 - t) + b * t; };
+        const Vec low = mix(at(0), at(2), v), high = mix(at(1), at(3), v), ridge = mix(at(4), at(5), v);
+        const Vec middle = (low + high) * 0.5;
+        Vec p;
+        p.x = middle.x + (ridge.x - middle.x) * across - 4 * (1 - smooth(0, 0.12, across)) * (1 - reach * reach);
+        p.y = middle.y + (ridge.y - middle.y) * across * 0.5 + (high.y - low.y) / 2 * side * radius * height;
+        const double wrist = (at(0).z + at(1).z) / 2 * (1 - across) + at(4).z * across;
+        const double front = (at(2).z + at(3).z) / 2 * (1 - across) + at(5).z * across;
+        p.z = wrist + (front - wrist) * w;
+        return p;
+    };
+
+    // Shared points have the same whole-number weights in every patch.
+    using Weights = std::array<int, 3>;
+    struct Point { Vec position, normal; };
+    std::map<Weights, Point> points;
+    struct Grid { std::array<std::array<Weights, N + 1>, N + 1> at; };
+    std::vector<Grid> grids(triangles.size());
+    std::vector<std::vector<Triangle>> result(triangles.size());
+    double facing = 0;
+    const auto each = [&](auto&& visit) {
+        for (int i = 0; i < N; ++i) for (int j = 0; i + j < N; ++j) {
+            visit(i, j, i + 1, j, i, j + 1);
+            if (i + j < N - 1) visit(i + 1, j, i + 1, j + 1, i, j + 1);
+        }
+    };
+    for (size_t index = 0; index < triangles.size(); ++index) {
+        const auto& t = triangles[index];
+        if (t[0].position == t[1].position || t[1].position == t[2].position || t[2].position == t[0].position) return {};
+        const double side = dot(cross(position(t[1]) - position(t[0]), position(t[2]) - position(t[0])),
+            normal(t[0]) + normal(t[1]) + normal(t[2]));
+        facing += side > 0 ? 1 : side < 0 ? -1 : 0;
+        const Corner& a = role.at(t[0].position);
+        const Corner& b = role.at(t[1].position);
+        const Corner& c = role.at(t[2].position);
+        for (int i = 0; i <= N; ++i) for (int j = 0; i + j <= N; ++j) {
+            const int k = N - i - j;
+            const Weights w{a.ridge * k + b.ridge * i + c.ridge * j, a.side * k + b.side * i + c.side * j,
+                a.end * k + b.end * i + c.end * j};
+            grids[index].at[i][j] = w;
+            if (!points.contains(w))
+                points[w].position = shape(double(w[0]) / N, w[0] == N ? 0 : double(w[1]) / (N - w[0]), double(w[2]) / N);
+        }
+        each([&](int i0, int j0, int i1, int j1, int i2, int j2) {
+            auto &p = points[grids[index].at[i0][j0]], &q = points[grids[index].at[i1][j1]], &r = points[grids[index].at[i2][j2]];
+            const Vec n = cross(q.position - p.position, r.position - p.position);
+            p.normal = p.normal + n; q.normal = q.normal + n; r.normal = r.normal + n;
+        });
+    }
+    for (size_t index = 0; index < triangles.size(); ++index) {
+        const auto& t = triangles[index];
+        const auto make = [&](int i, int j) {
+            const double v = double(i) / N, w = double(j) / N, u = 1 - v - w;
+            const auto mix = [&](int k) { return t[0].texcoord[k] * u + t[1].texcoord[k] * v + t[2].texcoord[k] * w; };
+            const Point& p = points[grids[index].at[i][j]];
+            return pack(p.position, {mix(0), mix(1)}, p.normal * (facing >= 0 ? 1.0 : -1.0), t[0]);
+        };
+        each([&](int i0, int j0, int i1, int j1, int i2, int j2) {
+            result[index].push_back({make(i0, j0), make(i1, j1), make(i2, j2)});
+        });
+    }
+    return result;
+}
 }
 
 std::vector<std::vector<Triangle>> refine(const std::vector<Triangle>& triangles, uint32_t part) {
     if (part >= PartCount) return {};
+    if (part == HandPart) if (auto hand = fist(triangles); !hand.empty()) return hand;
     const auto& shape = Shapes[part];
     return shape.rounded ? round(triangles, shape) : curve(triangles, shape.strength);
 }

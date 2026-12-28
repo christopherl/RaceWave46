@@ -8181,7 +8181,8 @@ namespace RT64 {
                                 // Plan against the exact producer before Roundness
                                 // changes interior heights. Each split view carries
                                 // its own task-sealed snapshot and face metadata.
-                                if (sourceOwner >= 0 && (owner || waterCall.callDesc.triangleCount != 876U)) {
+                                if (sourceOwner >= 0 && (owner || waterCall.callDesc.triangleCount != 876U ||
+                                    waterWorkload.wr64WaveDistanceSnapshots[view].ocean)) {
                                     nativeWaveFarMode = waterWorkload.wr64FarWaterDistanceViewModes[view];
                                     nativeWavePlan = wr64PlanNativeWaveDistance(waterWorkload.drawData,
                                         waterWorkload.wr64WaveDistanceSnapshots[view], waterCall.meshDesc.faceIndicesStart,
@@ -8202,6 +8203,21 @@ namespace RT64 {
                                 }
                                 return true;
                             };
+
+                            // Continue the native waves outward. This replaces
+                            // every older coverage path for this sheet.
+                            if (nativeWavePlan.valid && !nativeWavePlan.owner &&
+                                waterWorkload.wr64WaveDistanceSnapshots[0].ocean) {
+                                auto &call = waterProjection.gameCalls[callIndex];
+                                if (wr64CommitOceanField(waterWorkload.drawData, nativeWavePlan,
+                                        waterWorkload.wr64WaveDistanceSnapshots[0], nativeWaveFarMode,
+                                        call.meshDesc.faceIndicesStart, call.callDesc.triangleCount)) {
+                                    workloadsModified[indices.workloadIndex].wr64WaterCoverage = true;
+                                    break;
+                                }
+                                // The dense annulus owns the ordinary sheet when nothing was committed.
+                                if (call.callDesc.triangleCount == 876U) nativeWavePlan = {};
+                            }
 
                             // Round the smaller native split-screen sheets
                             // independently of the one-player annulus. Source
@@ -8412,6 +8428,15 @@ namespace RT64 {
                     workloadsModified[workloads[w]].positionVelocity = true;
                     workloadsModified[workloads[w]].texcoordVelocity = true;
                 }
+            }
+        }
+
+        for (uint32_t index : workloads) {
+            if (index < frameMap.workloads.size() &&
+                wr64FinalizeOceanField(workloadQueue.workloads, index, frameMap.workloads[index])) {
+                workloadsModified[index].positionVelocity = true;
+                workloadsModified[index].texcoordVelocity = true;
+                workloadsModified[index].wr64WaterField = true;
             }
         }
 

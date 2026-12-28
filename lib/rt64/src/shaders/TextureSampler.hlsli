@@ -238,17 +238,22 @@ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputU
         uvCoord.x += 1.0f;
     }
     
+    const uint filter = otherMode.textFilt();
+    const uint cycleType = otherMode.cycleType();
+    const bool filterBilerp = (filter != G_TF_POINT) && (cycleType != G_CYC_COPY);
+
+    // The half texel shift aligns replacements with bilinear texel centers. Point
+    // sampled and copy mode draws address whole texel intervals instead. Shifting
+    // those drops half a native row from every strip of a tiled image, such as the
+    // Wave Race 64 emblem, and repeats its last row at each seam.
     const bool flagShiftedByHalf = gpuTileFlagShiftedByHalf(gpuTile.flags);
-    if (flagShiftedByHalf) {
+    if (flagShiftedByHalf && filterBilerp) {
         uvCoord += float2(0.5f, 0.5f);
     }
     
     uvCoord *= gpuTile.tcScale;
     uvCoord -= (float2(rdpTile.uls, rdpTile.ult) * gpuTile.ulScale) / 4.0f;
     
-    const uint filter = otherMode.textFilt();
-    const uint cycleType = otherMode.cycleType();
-    const bool filterBilerp = (filter != G_TF_POINT) && (cycleType != G_CYC_COPY);
     const bool filterAverage = (filter == G_TF_AVERAGE);
     const bool linearFiltering = renderFlagLinearFiltering(renderFlags);
     

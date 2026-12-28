@@ -134,10 +134,27 @@ uint32_t writePart(uint8_t* rdram, const Part& part, uint32_t partIndex) {
         const Step& step = part.steps[s];
         if (!step.triangles) { ++commands; continue; }
         for (size_t t = step.first; t < step.first + step.count; ++t) {
-            // Share the vertices inside one patch: 15 for 16 triangles.
+            // Share the vertices inside one patch: 15 for 16 triangles. Larger
+            // patches continue in further loads.
             std::vector<Vertex> unique;
             std::vector<std::array<uint8_t, 3>> indices;
+            const auto flush = [&]() {
+                if (!indices.empty()) {
+                    if (loads[s].empty() || loads[s].back().vertices + unique.size() > VerticesPerLoad)
+                        loads[s].push_back({uint32_t(vertices.size() * VertexBytes), {}, 0});
+                    Load& load = loads[s].back();
+                    for (auto index : indices) {
+                        for (auto& i : index) i = uint8_t(i + load.vertices);
+                        load.triangles.push_back(index);
+                    }
+                    load.vertices += uint32_t(unique.size());
+                    vertices.insert(vertices.end(), unique.begin(), unique.end());
+                }
+                unique.clear();
+                indices.clear();
+            };
             for (const Triangle& triangle : refined[t]) {
+                if (unique.size() + 3 > VerticesPerLoad) flush();
                 std::array<uint8_t, 3> index{};
                 for (int i = 0; i < 3; ++i) {
                     size_t found = 0;
@@ -148,16 +165,7 @@ uint32_t writePart(uint8_t* rdram, const Part& part, uint32_t partIndex) {
                 // Integer rounding may collapse a sliver on the smallest details.
                 if (index[0] != index[1] && index[1] != index[2] && index[2] != index[0]) indices.push_back(index);
             }
-            if (indices.empty()) continue;
-            if (loads[s].empty() || loads[s].back().vertices + unique.size() > VerticesPerLoad)
-                loads[s].push_back({uint32_t(vertices.size() * VertexBytes), {}, 0});
-            Load& load = loads[s].back();
-            for (auto index : indices) {
-                for (auto& i : index) i = uint8_t(i + load.vertices);
-                load.triangles.push_back(index);
-            }
-            load.vertices += uint32_t(unique.size());
-            vertices.insert(vertices.end(), unique.begin(), unique.end());
+            flush();
         }
         for (const Load& load : loads[s]) commands += 1 + load.triangles.size();
     }

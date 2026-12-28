@@ -26,6 +26,7 @@
 #include "rt64_framebuffer_storage.h"
 #include "rt64_transform_group.h"
 #include "common/rt64_wr64_split_marker.h"
+#include "common/rt64_wr64_water_foam.h"
 #include "common/rt64_wr64_rt_celestial.h"
 #include "common/rt64_wr64_rt_shadow.h"
 #include "common/rt64_wr64_native_water_distance.h"
@@ -78,6 +79,7 @@ namespace RT64 {
         std::array<Wr64NativeWaterDistanceView, 3> wr64NativeWaterDistance{};
         Wr64WaveDistanceDraw wr64WaveDistance;
         std::array<Wr64NativeWaveDistanceView, 3> wr64NativeWaveDistance;
+        Wr64OceanDraw wr64Ocean;
         std::vector<uint32_t> faceIndices;
         std::vector<uint32_t> modifyPosUints;
         std::vector<hlslpp::float4> posTransformed;
@@ -286,6 +288,7 @@ namespace RT64 {
         float wr64WaterCurveAmount = 0.0f; // Above zero, Wave Roundness is drawn as a curved surface.
         bool wr64WaterCurveActive = false;
         float wr64WaterDetailSeconds = 0.0f, wr64WaterDetailDelta = 0.0f;
+        Wr64WakeSnapshot wr64Wake;
         // Immutable producer snapshot shared by both native race views.
         uint32_t wr64RasterShadowDistanceMode = 0;
         bool wr64RasterReflectionScope = false;

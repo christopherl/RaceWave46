@@ -11,7 +11,18 @@ struct Wr64WaterCorner {
     float3 position;
     float2 gradient;  // Smoothed native slope along world x and z.
     bool curved;      // False on the rim of the sheet, which must stay straight.
+    float fade;       // Curve strength at this corner's distance.
 };
+
+// Curving is invisible far away, where the continued waves add most triangles.
+// It depends on the corner alone, so neighbouring triangles keep a shared edge.
+#define WR64_WATER_CURVE_FADE_START 900.0f
+#define WR64_WATER_CURVE_FADE_END 1300.0f
+
+float wr64WaterCurveFade(float3 position, float3 camera) {
+    const float distance = length(position.xz - camera.xz);
+    return saturate((WR64_WATER_CURVE_FADE_END - distance) / (WR64_WATER_CURVE_FADE_END - WR64_WATER_CURVE_FADE_START));
+}
 
 struct Wr64WaterPatch {
     Wr64WaterCorner corner[3];
@@ -28,7 +39,7 @@ float2 wr64WaterGradient(float3 normal, out bool valid) {
 // relative to the straight edge.
 float wr64WaterEdgeLift(Wr64WaterCorner i, Wr64WaterCorner j) {
     if (!i.curved) return 0.0f;
-    return (dot(i.gradient, j.position.xz - i.position.xz) - (j.position.y - i.position.y)) / 3.0f;
+    return i.fade * (dot(i.gradient, j.position.xz - i.position.xz) - (j.position.y - i.position.y)) / 3.0f;
 }
 
 // Curved height minus native flat height at barycentric w.

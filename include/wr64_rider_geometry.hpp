@@ -18,8 +18,10 @@ using Triangle = std::array<Vertex, 3>;
 
 constexpr uint32_t PartCount = 12;
 constexpr uint32_t Subdivision = 16;
+constexpr uint32_t HandPart = 8, HandSubdivision = 12 * 12;
 
 // One entry per input triangle, in input order, so each patch keeps the
 // texture state of its source. An entry is empty for a collapsed triangle.
+// The native near hand is a bare three-sided prism and becomes a closed fist.
 std::vector<std::vector<Triangle>> refine(const std::vector<Triangle>& triangles, uint32_t part);
 }

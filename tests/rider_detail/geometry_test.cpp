@@ -72,5 +72,47 @@ int main() {
     require(refine({}, 0).empty() && refine({}, 9).empty() && refine(source, PartCount).empty(), "empty and invalid input");
     auto flat = source; flat[0][1] = flat[0][0];
     for (uint32_t part = 0; part < PartCount; ++part) require(refine(flat, part)[0].empty(), "collapsed triangle dropped");
+    // The near hand: a closed three-sided prism becomes a fist of similar size.
+    {
+        const int16_t c[6][3] = {{-19, -20, 56}, {-19, 20, 56}, {-14, -17, -3}, {-14, 17, -3}, {24, 0, -5}, {27, -1, 50}};
+        const int f[8][3] = {{2, 4, 0}, {4, 5, 0}, {2, 3, 4}, {0, 5, 1}, {2, 0, 1}, {2, 1, 3}, {5, 4, 3}, {3, 1, 5}};
+        std::vector<Triangle> prism;
+        for (const auto& corner : f) {
+            Triangle t{};
+            for (int i = 0; i < 3; ++i) {
+                const auto* p = c[corner[i]];
+                t[i].position = {p[0], p[1], p[2]};
+                t[i].normal = {int8_t(p[0] * 2), int8_t(p[1] * 2), int8_t((p[2] - 26) * 2)};
+                t[i].texcoord = {int16_t(corner[i] * 50), int16_t(corner[i] * 90)};
+            }
+            prism.push_back(t);
+        }
+        const auto hand = refine(prism, HandPart);
+        using P = std::array<int16_t, 3>;
+        std::map<std::pair<P, P>, int> edges;
+        int lo[3] = {999, 999, 999}, hi[3] = {-999, -999, -999};
+        double volume = 0;
+        for (size_t patch = 0; patch < hand.size(); ++patch) {
+            require(hand[patch].size() == HandSubdivision, "hand patch size");
+            require(hand[patch].front()[0].texcoord == prism[patch][0].texcoord, "hand keeps its texture corners");
+            for (const auto& t : hand[patch]) {
+                const auto &a = t[0].position, &b = t[1].position, &d = t[2].position;
+                volume += a[0] * (b[1] * d[2] - b[2] * d[1]) - a[1] * (b[0] * d[2] - b[2] * d[0]) + a[2] * (b[0] * d[1] - b[1] * d[0]);
+                for (int i = 0; i < 3; ++i) {
+                    ++edges[{t[i].position, t[(i + 1) % 3].position}];
+                    for (int k = 0; k < 3; ++k) { lo[k] = std::min<int>(lo[k], t[i].position[k]); hi[k] = std::max<int>(hi[k], t[i].position[k]); }
+                }
+            }
+        }
+        for (const auto& [edge, count] : edges) if (edge.first != edge.second) {
+            const auto other = edges.find({edge.second, edge.first});
+            require(other != edges.end() && other->second == count, "hand stays closed");
+        }
+        std::printf("hand x %d..%d y %d..%d z %d..%d volume %.0f\n", lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], volume / 6);
+        require(lo[0] >= -26 && hi[0] <= 30 && lo[1] >= -24 && hi[1] <= 24 && lo[2] >= -9 && hi[2] <= 62, "hand keeps its size");
+        require(std::abs(volume) / 6 > 35000, "hand is solid");
+        auto odd = prism; odd.pop_back();
+        require(refine(odd, HandPart)[0].size() == Subdivision, "other hands keep the smooth curve");
+    }
     std::puts("rider geometry checks passed");
 }

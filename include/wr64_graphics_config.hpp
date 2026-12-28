@@ -14,8 +14,7 @@ inline void apply_live_graphics_config(RT64::UserConfiguration& target,
     namespace host = ultramodern::renderer;
     using Native = RT64::UserConfiguration;
     const double resolution_scale = host::resolution_scale(source.res_option);
-    const int downsample = host::resolution_supports_downsampling(source.res_option) ?
-        std::max(source.ds_option, 1) : 1;
+    const int downsample = host::effective_downsampling(source.res_option, source.ds_option);
     if (resolution_scale > 0.0) {
         target.resolution = Native::Resolution::Manual;
         target.resolutionMultiplier = downsample * resolution_scale;

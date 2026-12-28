@@ -449,6 +449,9 @@ namespace RT64 {
             rt->waterClipValid = false;
             rt->params.waterDetail = {};
             rt->params.waterClipUp = {};
+            rt->params.waterSun = {};
+            rt->params.waterSunColor = {};
+            rt->params.foamMap = {};
             rt->rasterShadows = false;
             rt->rasterReflections = false;
             rt->reflectionCaptureRecorded = false;
@@ -2318,6 +2321,39 @@ namespace RT64 {
             }
             return true;
         };
+        // Each piece of static scenery is cut with the water level only once.
+        auto wr64FoamShore = [&](const GameCall &call) {
+            const uint64_t first = call.meshDesc.faceIndicesStart;
+            const uint64_t count = uint64_t(call.callDesc.triangleCount) * 3;
+            if (!count || first + count > drawData.faceIndices.size()) return;
+            auto position = [&](uint64_t face, std::array<float, 3> &out) {
+                const size_t vertex = drawData.faceIndices[size_t(face)], pos = vertex * 3;
+                if (pos + 3 > drawData.posFloats.size() || vertex >= drawData.worldIndices.size()) return false;
+                const uint32_t world = drawData.worldIndices[vertex];
+                if (world >= drawData.worldTransforms.size()) return false;
+                const auto &m = drawData.worldTransforms[world];
+                const float *p = &drawData.posFloats[pos];
+                for (uint32_t c = 0; c < 3; ++c)
+                    out[c] = p[0] * float(m[0][c]) + p[1] * float(m[1][c]) + p[2] * float(m[2][c]) + float(m[3][c]);
+                return true;
+            };
+            uint64_t key = 1469598103934665603ULL ^ count;
+            std::array<float, 3> probe{};
+            for (uint64_t face : { first, first + 1, first + 2, first + count - 1 }) {
+                if (!position(face, probe)) return;
+                for (float value : probe) {
+                    uint32_t bits;
+                    std::memcpy(&bits, &value, sizeof(bits));
+                    key = (key ^ bits) * 1099511628211ULL;
+                }
+            }
+            if (!wr64FoamMap.wantsShore(key, call.callDesc.triangleCount)) return;
+            std::array<std::array<float, 3>, 3> triangle{};
+            for (uint64_t face = first; face + 3 <= first + count; face += 3) {
+                if (position(face, triangle[0]) && position(face + 1, triangle[1]) && position(face + 2, triangle[2]))
+                    wr64FoamMap.shore(triangle);
+            }
+        };
         auto wr64AppendSunnyFenceProxy = [&](const GameCall &call, uint32_t drawIndex) {
             const auto &desc = call.callDesc;
             // Native i_cottage_6 rope/post cards only. Source-family identity
@@ -2552,6 +2588,12 @@ namespace RT64 {
                 rt->waterDetailOnly = detailScope && !rayScope && !rasterSkyScope && !rasterShadowScope && !rasterReflectionScope;
                 rt->params.waterDetail = { detailScope ? p.curWorkload->wr64WaterDetailStrength : 0.0f,
                     p.wr64WaterDetailSeconds, detailScope ? p.curWorkload->wr64WaterCurveAmount : 0.0f, 0.0f };
+                if (detailScope && rtIndex == 0 && wr64FoamWorkload != p.curWorkload->workloadId) {
+                    // Interpolated presentations repeat a workload.
+                    wr64FoamWorkload = p.curWorkload->workloadId;
+                    wr64FoamMap.advance(p.curWorkload->wr64Wake, p.curWorkload->wr64WaterDetailDelta,
+                        p.curWorkload->wr64RasterReflectionPlaneValid, p.curWorkload->wr64RasterReflectionPlaneY);
+                }
                 // Use the existing water blend multiplier only for raster sky.
                 // Queued RT workloads keep their original strength even when
                 // the frontend has just switched modes or adjusted the slider.
@@ -2719,6 +2761,48 @@ namespace RT64 {
                         }
                         static_assert(sizeof(rt->params.celestialAlpha) == sizeof(snapshot.alphaWords));
                         std::memcpy(rt->params.celestialAlpha, snapshot.alphaWords.data(), sizeof(snapshot.alphaWords));
+                    }
+                    if (detailScope && !wr64RTMenuScope && wr64WaterEffects.load(std::memory_order_relaxed) &&
+                        rt->projection < drawData.projTransforms.size()) {
+                        std::array<float, 16> effectView{}, effectProjection{};
+                        hlslpp::store(effectView.data(), drawData.modViewTransforms[rt->projection]);
+                        hlslpp::store(effectProjection.data(), drawData.projTransforms[rt->projection]);
+                        const float forward = std::sqrt(effectView[2] * effectView[2] + effectView[10] * effectView[10]);
+                        rt->foamForward[0] = forward > 1e-4f ? -effectView[2] / forward : 0.0f;
+                        rt->foamForward[1] = forward > 1e-4f ? -effectView[10] / forward : 0.0f;
+                        // The drawn sun or moon where the course has one, else
+                        // the light that shades its riders.
+                        float x = 0.0f, z = 0.0f, rise = 0.0f, power = 0.0f;
+                        std::array<float, 3> tint{ 1.0f, 0.96f, 0.86f };
+                        const auto &bodies = p.curWorkload->wr64RtCelestial;
+                        for (uint32_t i = 0; i < bodies.count && i < bodies.bodies.size(); ++i) {
+                            const auto &body = bodies.bodies[i];
+                            if (body.texture != 0) continue;
+                            x = body.cosAzimuth; z = body.sinAzimuth;
+                            rise = body.heightPixels / (120.0f * std::max(std::abs(effectProjection[5]), 0.1f));
+                            // Stars share the sky only with the moon.
+                            power = bodies.count > 4 ? 0.6f : 1.0f;
+                            if (bodies.count > 4) tint = { 0.85f, 0.90f, 1.0f };
+                        }
+                        if (power == 0.0f && shadowLight.valid) {
+                            const float flat = std::hypot(shadowLight.toLight[0], shadowLight.toLight[2]);
+                            const float bright = *std::max_element(shadowLight.diffuse.begin(), shadowLight.diffuse.end());
+                            if (flat > 0.05f && shadowLight.toLight[1] > 0.0f && bright > 0.05f) {
+                                x = shadowLight.toLight[0] / flat; z = shadowLight.toLight[2] / flat;
+                                rise = shadowLight.toLight[1] / flat;
+                                power = std::clamp(bright, 0.0f, 1.0f) * 0.85f;
+                                for (size_t c = 0; c < 3; ++c)
+                                    tint[c] *= 0.5f + 0.5f * std::clamp(shadowLight.diffuse[c] / bright, 0.0f, 1.0f);
+                            }
+                        }
+                        if (power > 0.0f && std::isfinite(x + z + rise)) {
+                            // A high sun mirrors right below the camera, where
+                            // nobody looks. Lower it so its path stays in view.
+                            rise = std::clamp(rise, 0.08f, 0.36f);
+                            const float scale = 1.0f / std::sqrt(x * x + z * z + rise * rise);
+                            rt->params.waterSun = { x * scale, rise * scale, z * scale, power };
+                        }
+                        rt->params.waterSunColor = { tint[0], tint[1], tint[2], 1.0f };
                     }
                     const char *debug = std::getenv("WR64_RT_REFLECTIONS_DEBUG");
                     rt->params.debugView = debug && debug[0] >= '1' && debug[0] <= '6' && debug[1] == '\0'
@@ -4582,6 +4666,7 @@ namespace RT64 {
                                 }
                             }
                             if (beam) ++rt->params.sceneOptions.x;
+                            if (shadowCaster && !actorMask && float(rt->params.waterSunColor.w) > 0.0f && wr64StaticShoreReceiver(call)) wr64FoamShore(call);
                             if (shadowCaster && (rt->params.shadowOptions.x == 1.0f || rt->params.aoOptions.x == 1.0f || rt->rasterShadows)) {
                                 const bool staticShore = wr64StaticShoreReceiver(call);
                                 const bool directionalReceiver = rt->params.shadowOptions.x == 1.0f;
@@ -5476,6 +5561,11 @@ namespace RT64 {
                             rt->params.smoothNormals = adjacencyBytes && !forceFlat ? 1 : 0;
                         }
                     }
+                }
+                if (rt->prepared && float(rt->params.waterSunColor.w) > 0.0f && wr64FoamMap.used()) {
+                    const auto cell = wr64FoamMap.pack(rt->params.foamCells.data(), float(rt->params.camera.x),
+                        float(rt->params.camera.z), rt->foamForward[0], rt->foamForward[1]);
+                    rt->params.foamMap = { float(cell[0]), float(cell[1]), 1.0f / Wr64WaterFoamMap::CellSize, 1.0f };
                 }
                 if (rt->prepared) {
                     void *bytes = rt->paramsBuffer->map();

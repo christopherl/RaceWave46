@@ -141,8 +141,7 @@ RT64::EnhancementConfiguration::Presentation::Mode to_rt64(ultramodern::renderer
 void set_application_user_config(RT64::Application* application, const ultramodern::renderer::GraphicsConfig& config) {
     const double resolution_scale = ultramodern::renderer::resolution_scale(config.res_option);
     if (resolution_scale > 0.0) {
-        const int downsample = ultramodern::renderer::resolution_supports_downsampling(config.res_option) ?
-            std::max(config.ds_option, 1) : 1;
+        const int downsample = ultramodern::renderer::effective_downsampling(config.res_option, config.ds_option);
         application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
         application->userConfig.resolutionMultiplier = resolution_scale * downsample;
         application->userConfig.downsampleMultiplier = downsample;

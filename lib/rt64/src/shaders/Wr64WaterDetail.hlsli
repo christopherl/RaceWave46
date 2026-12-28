@@ -40,6 +40,7 @@ struct Wr64WaterDetail {
     float strength;   // Zero keeps every native value untouched.
     float crest;      // Signed curvature of the native wave: crest above zero.
     float distanceFade;
+    float footprint;  // World size of one pixel.
 };
 
 // Footprint is the world size of one pixel. Ripples smaller than about two
@@ -71,6 +72,7 @@ Wr64WaterDetail wr64WaterDetailEvaluate(float strength, float seconds, float3 wo
     detail.crest = valid ? crest : 0.0f;
     detail.slope = float2(0.0f, 0.0f);
     detail.distanceFade = 0.0f;
+    detail.footprint = valid ? footprint : 0.0f;
     if (!valid) return detail;
     detail.slope = wr64WaterRippleSlope(worldPosition.xz, seconds, footprint) * detail.strength * 1.6f;
     detail.distanceFade = saturate(1.25f - length(worldPosition - camera) / 2400.0f);

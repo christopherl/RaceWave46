@@ -37,6 +37,7 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     if (!RasterPS(getRenderParams(), position, wr64WaterDetailTexcoord(detail, uv), smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) discard;
     wr64WaterDetailShade(detail, pixelColor, pixelAlpha);
+    wr64WaterEffects(detail, worldPosition, surfaceNormalCrest.xyz, pixelColor, pixelAlpha);
     float3 dx = ddx(worldPosition), dy = ddy(worldPosition);
     float3 n = cross(dx, dy);
     // One continuous normal controls the ray and Fresnel together. Retain the

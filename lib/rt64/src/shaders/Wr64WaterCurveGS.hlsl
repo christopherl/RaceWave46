@@ -32,7 +32,8 @@ void GSMain(triangle Wr64WaterVertexData v[3], inout TriangleStream<Wr64WaterVer
     p.amount = amount;
     float crest[3];
     float2 slope[3];
-    bool curved = amount > 0.0f, slopes = true;
+    bool curved = amount > 0.0f, slopes = true, anyCurved = false;
+    int2 side = int2(0, 0);
     int i;
     for (i = 0; i < 3; ++i) {
         // The vertex shader marks rim vertices with an offset on the crest.
@@ -41,10 +42,15 @@ void GSMain(triangle Wr64WaterVertexData v[3], inout TriangleStream<Wr64WaterVer
         bool valid;
         p.corner[i].position = v[i].worldPosition;
         p.corner[i].gradient = wr64WaterGradient(v[i].surfaceNormalCrest.xyz, valid);
-        p.corner[i].curved = valid && !rim;
+        p.corner[i].fade = valid && !rim ? wr64WaterCurveFade(v[i].worldPosition, wr64Camera.xyz) : 0.0f;
+        p.corner[i].curved = p.corner[i].fade > 0.0f;
+        anyCurved = anyCurved || p.corner[i].curved;
+        side += int2(sign(v[i].clip.x) * (abs(v[i].clip.x) > 1.25f * abs(v[i].clip.w)), v[i].clip.w <= 0.0f);
         curved = curved && all(isfinite(v[i].worldPosition)) && all(isfinite(v[i].clip));
         slopes = wr64WaterDecodeSlope(v[i].uv, slope[i]) && slopes;
     }
+    // Triangles beside or behind the view need no curve either.
+    curved = curved && anyCurved && abs(side.x) < 3 && side.y < 3;
     if (!curved) {
         for (i = 0; i < 3; ++i) {
             Wr64WaterVertexData o = v[i];

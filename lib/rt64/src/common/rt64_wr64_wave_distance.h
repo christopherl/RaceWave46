@@ -13,6 +13,7 @@
 #include <set>
 #include <vector>
 #include "rt64_wr64_far_water_distance.h"
+#include "rt64_wr64_ocean_field.h"
 #include "rt64_wr64_rt_two_player_assets.h"
 
 namespace RT64 {
@@ -60,6 +61,7 @@ namespace RT64 {
         uint32_t sourceAddress = 0x03013D68U;
         int32_t centerX = 0, centerZ = 0, tide = 0;
         std::vector<Wr64WaveDistanceNode> nodes = std::vector<Wr64WaveDistanceNode>(469);
+        std::shared_ptr<const Wr64OceanField> ocean;
     };
 
     // Called at native water emission (or by offline native replay tests),
@@ -186,6 +188,15 @@ namespace RT64 {
         }
         auto snapshot = wr64CaptureWaveDistance(ram, 0x800000U, getWr64WaveDistanceMode(), view);
         if (!snapshot.valid) return;
+        // The producer runs once per game step on the game's own thread.
+        // Split screen shares one grid between two moving hexagons and stays native.
+        if (snapshot.players == 1 && view == 0) {
+            static Wr64OceanSimulation simulation;
+            for (const auto &node : snapshot.nodes) if (!node.q && !node.r)
+                snapshot.ocean = simulation.advance(ram, node.key, int32_t(snapshot.rings),
+                    wr64WaveRangeRings(getWr64WaveRangeMode()),
+                    {snapshot.course, snapshot.players, snapshot.phase, snapshot.raceMode, snapshot.sea, snapshot.camera});
+        }
         const size_t address = pool + (snapshot.sourceAddress & 0xFFFFFFU), bytes = snapshot.nodes.size() * 16U;
         if (address + bytes > 0x800000U) return;
         Wr64WaveDistancePacket packet; packet.ram = ram; packet.pool = pool; packet.snapshot = std::move(snapshot);

@@ -14,6 +14,8 @@
 #define WR64_RT_ALPHA_OUTPUT
 #endif
 
+#define WR64_FOAM_WINDOW 224
+
 cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64Camera;
     uint wr64DebugView;
@@ -38,6 +40,10 @@ cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64QualityOptions; // Object/beam reflection distance, actor shadow ray count, reserved.
     float4 wr64WaterDetailOptions; // Surface detail strength, clock in seconds, curve amount, clip z of the camera.
     float4 wr64WaterClipUp; // Clip space change per unit of world height; used by Wr64WaterCurveGS.
+    float4 wr64WaterSun; // Direction toward the light that glitters, strength in w.
+    float4 wr64WaterSunColor; // Color; amount of the light and foam effects in w.
+    float4 wr64FoamMap; // First cell x and z, cells per world unit, enabled.
+    uint4 wr64FoamCells[WR64_FOAM_WINDOW * WR64_FOAM_WINDOW / 16]; // One byte per cell.
 };
 
 float wr64ReflectionMaxDistance() {
@@ -54,6 +60,8 @@ Wr64WaterDetail wr64WaterDetail(float3 worldPosition, float crest) {
     return wr64WaterDetailEvaluate(wr64Enabled != 0 ? wr64WaterDetailOptions.x : 0.0f,
         wr64WaterDetailOptions.y, worldPosition, wr64Camera.xyz, crest, footprint);
 }
+
+#include "Wr64WaterEffects.hlsli"
 
 uint wr64ActorShadowSampleCount() {
     const float value = wr64QualityOptions.y;

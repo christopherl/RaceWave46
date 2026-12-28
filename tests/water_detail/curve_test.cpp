@@ -1,6 +1,7 @@
 // Runs the production geometry shader on a native style water sheet.
 #include "common/rt64_wr64_water_detail.h"
 #include "hlsl++.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -80,6 +81,7 @@ int main() {
         return v;
     };
     using Key = std::array<float, 3>;
+    int skipped = 0, subdivided = 0;
     double largestLift = 0, worstClip = 0, worstDepth = 0, worstUv = 0; int triangles = 0, depthChecks = 0;
     for (float amount : {0.0f, 0.5f, 1.0f}) {
         wr64WaterDetailOptions = float4(0.0f, 0.0f, amount, clipInfo.cameraZ);
@@ -99,6 +101,20 @@ int main() {
                 }
                 continue;
             }
+            if (stream.strips.size() == 1 && stream.strips[0].size() == 3) {
+                // Only triangles outside the view may stay native.
+                int left = 0, right = 0, behind = 0;
+                for (const auto &c : v) {
+                    const double x = float(c.clip.x), w = float(c.clip.w);
+                    left += x < -1.25 * std::fabs(w); right += x > 1.25 * std::fabs(w); behind += w <= 0;
+                }
+                require(left == 3 || right == 3 || behind == 3, "visible triangles are subdivided");
+                for (int i = 0; i < 3; ++i) for (int k = 0; k < 4; ++k)
+                    require(float(stream.strips[0][i].clip[k]) == float(v[i].clip[k]), "skipped triangles keep the native position");
+                ++skipped;
+                continue;
+            }
+            ++subdivided;
             const auto areaOf = [](const float3 &a, const float3 &b, const float3 &d) {
                 return (double(b.x) - double(a.x)) * (double(d.z) - double(a.z)) - (double(b.z) - double(a.z)) * (double(d.x) - double(a.x)); };
             const double whole = areaOf(v[0].worldPosition, v[1].worldPosition, v[2].worldPosition);
@@ -152,12 +168,21 @@ int main() {
         }
         if (amount > 0) {
             int open = 0;
-            for (const auto &e : edges) { require(e.second <= 2, "edge used at most twice"); open += e.second == 1; }
-            require(open == 6 * R * 4, "watertight inside, only the rim is open");
+            for (const auto &e : edges) {
+                require(e.second <= 2, "edge used at most twice");
+                if (e.second != 1) continue;
+                const double x = (e.first.first[0] + e.first.second[0]) / 2.0, y = (e.first.first[1] + e.first.second[1]) / 2.0, z = (e.first.first[2] + e.first.second[2]) / 2.0;
+                const double row = z / 55.4256, column = x / 64.0 + row / 2;
+                if (std::max({std::fabs(row), std::fabs(column), std::fabs(column - row)}) > R - 0.01) { ++open; continue; }
+                const auto at = project(x, y, z);
+                require(at[3] <= 0 || std::fabs(at[0]) > 1.25 * at[3], "no gap inside the view");
+            }
+            require(open > 0 && open <= 6 * R * 4, "watertight inside, only the rim is open");
         }
     }
     std::printf("%d triangles, lift up to %.2f, clip error %.2e, depth error %.2e over %d points, glare error %.2e\n",
         triangles, largestLift, worstClip, worstDepth, depthChecks, worstUv);
+    require(skipped > 0 && subdivided > skipped / 4, "both kinds of triangles were checked");
     require(largestLift > 1 && largestLift < 25, "surface is curved within reason");
     require(worstClip < 1e-4, "screen position matches the native projection");
     require(depthChecks > 1000 && worstDepth < 2e-5, "depth equals the native surface");

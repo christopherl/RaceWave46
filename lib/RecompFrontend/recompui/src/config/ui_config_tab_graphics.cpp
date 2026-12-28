@@ -30,11 +30,13 @@ namespace recompui {
         enum class DownsamplingOption {
             Off = 0,
             X2 = 2,
+            X3 = 3,
             X4 = 4,
         };
         static EnumOptionVector downsampling_options = {
             {DownsamplingOption::Off, "Off"},
             {DownsamplingOption::X2, "2x"},
+            {DownsamplingOption::X3, "3x"},
             {DownsamplingOption::X4, "4x"},
         };
 
@@ -99,11 +101,12 @@ namespace recompui {
 
         static const std::string get_downsampling_details(ultramodern::renderer::Resolution res_option, DownsamplingOption ds_option) {
             if (!ultramodern::renderer::resolution_supports_downsampling(res_option)) {
-                return "Available only at 1x and 2x resolution";
+                return "Available only at 1x, 2x and 3x resolution";
             }
-            if (ds_option == DownsamplingOption::X2 || ds_option == DownsamplingOption::X4) {
+            const int downsample = ultramodern::renderer::effective_downsampling(res_option, int(ds_option));
+            if (downsample > 1) {
                 const int output_height = int(240 * ultramodern::renderer::resolution_scale(res_option));
-                const int render_height = output_height * int(ds_option);
+                const int render_height = output_height * downsample;
                 return "Rendered in " + std::to_string(render_height) + "p and scaled to " +
                     std::to_string(output_height) + "p";
             }
@@ -251,12 +254,12 @@ namespace recompui {
             config.add_enum_option(
                 graphics::options::ds_option,
                 "Downsampling Quality",
-                "Renders at a higher resolution and scales it down to the selected resolution for increased quality. Available at <recomp-color primary>1x</recomp-color> and <recomp-color primary>2x</recomp-color> resolution."
+                "Renders at a higher resolution and scales it down to the selected resolution for increased quality. Available at <recomp-color primary>1x</recomp-color>, <recomp-color primary>2x</recomp-color> and <recomp-color primary>3x</recomp-color> resolution."
                 "<br />"
                 "<br />"
-                "<recomp-color primary>2x</recomp-color> doubles both rendering dimensions; <recomp-color primary>4x</recomp-color> quadruples them. For example, 2x resolution with 4x downsampling renders at 1920 lines and scales down to 480 lines. This increases rendering cost, including ray tracing."
+                "<recomp-color primary>2x</recomp-color> doubles both rendering dimensions; <recomp-color primary>3x</recomp-color> triples them and <recomp-color primary>4x</recomp-color> quadruples them. 3x resolution uses at most 2x. For example, 2x resolution with 4x downsampling renders at 1920 lines and scales down to 480 lines. This increases rendering cost, including ray tracing."
                 "<br /><br />"
-                "Higher resolution multipliers and Auto ignore this setting. Your downsampling choice is retained when switching back to 1x or 2x.",
+                "Higher resolution multipliers and Auto ignore this setting. Your downsampling choice is retained when switching back to a supported resolution.",
                 downsampling_options,
                 DownsamplingOption::X4
             );
@@ -273,7 +276,6 @@ namespace recompui {
                     graphics::options::ds_option,
                     graphics::options::res_option,
                     ultramodern::renderer::Resolution::Auto,
-                    ultramodern::renderer::Resolution::Fixed720p,
                     ultramodern::renderer::Resolution::Fixed1080p,
                     ultramodern::renderer::Resolution::Fixed1440p,
                     ultramodern::renderer::Resolution::Fixed2160p,
@@ -284,7 +286,7 @@ namespace recompui {
                 config.on_json_parse_option(graphics::options::ds_option, [](const nlohmann::json& j) {
                     // Older/partial profiles can omit this option. Match the
                     // enum's supported values and retain its default otherwise.
-                    return (j == 0 || j == 2 || j == 4) ? j.get<uint32_t>() :
+                    return (j == 0 || j == 2 || j == 3 || j == 4) ? j.get<uint32_t>() :
                         static_cast<uint32_t>(DownsamplingOption::X4);
                 });
     

@@ -48,6 +48,8 @@
 #include "wr64_enhancement_controls.hpp"
 #include "hle/rt64_game_frame.h"
 #include "common/rt64_wr64_ui_filter.h"
+#include "common/rt64_wr64_water_foam.h"
+#include "common/rt64_wr64_fxaa.h"
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_cloud_coverage_settings.h"
 #include "common/rt64_wr64_wave_distance.h"
@@ -634,6 +636,22 @@ void configure() {
                     enhancementsConfig.update_option_value("camera_fov_extra_degrees", wr64::camera_fov::extra_degrees());
                 }
             });
+        enhancementsConfig.add_enum_option("wave_range", "Wave Range",
+            "Continues the moving waves beyond the small area the game calculates, where the water is otherwise flat. The added waves follow the course's own swell and only change the picture; handling stays the same. Available in one-player mode. Applies immediately.",
+            {{0u, "Original"}, {1u, "Extended"}, {2u, "Far"}}, 0u);
+        enhancementsConfig.add_option_change_callback("wave_range",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64WaveRangeMode(std::get<uint32_t>(value));
+            });
+        enhancementsConfig.add_enum_option("fxaa", "Edge Smoothing (FXAA)",
+            "Smooths the remaining jagged edges in the final image, including cut-out textures that MSAA cannot reach. Works together with MSAA and slightly softens fine detail. Changes apply immediately.",
+            {{0u, "Off"}, {1u, "On"}}, 0u);
+        enhancementsConfig.add_option_change_callback("fxaa",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64Fxaa(std::get<uint32_t>(value) != 0);
+            });
         enhancementsConfig.add_enum_option("hud_menu_filter", "HUD & Menu Filtering",
             "Filters supported original game lettering and HUD textures. Original keeps the current rendering. Light gently smooths pixel boundaries. Enhanced also rounds matching diagonal edges.",
             {{0u, "Original"}, {1u, "Light"}, {2u, "Enhanced"}}, 2u);
@@ -672,6 +690,13 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::setWr64WaterDetail(std::get<double>(value));
+            });
+        enhancementsConfig.add_bool_option("water_effects", "Water Light and Foam",
+            "Adds a glittering path toward the sun, light shining through wave crests, wakes that stay on the water for several seconds and foam along the shore. Uses the strength of Water Detail and needs it above 0%. Purely visual.\n\nRequires Direct3D 12. Shore foam also requires Rasterized Water Reflections and Shadows. Applies immediately.", true);
+        enhancementsConfig.add_option_change_callback("water_effects",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::wr64WaterEffects.store(std::get<bool>(value), std::memory_order_relaxed);
             });
         enhancementsConfig.add_enum_option("water_reflections", "Water Reflections",
             "Original uses the game's original water rendering. Rasterized and Ray Traced require Direct3D 12. Ray Traced also requires compatible ray-tracing hardware. Rasterized provides scenery and object reflections without hardware ray tracing, on all courses and Dolphin Park's opening. Sky Reflections is a separate choice.\n\nTwo-player reflections require Enhanced visual detail before loading the race. Unavailable saved choices use Original rendering until their requirements are met.",

@@ -93,7 +93,7 @@ int main() {
     const ResolutionCase resolutions[] = {
         {host::Resolution::Original, "Original", 240, true},
         {host::Resolution::Original2x, "Original2x", 480, true},
-        {host::Resolution::Fixed720p, "720p", 720, false},
+        {host::Resolution::Fixed720p, "720p", 720, true},
         {host::Resolution::Original4x, "4x", 960, false},
         {host::Resolution::Fixed1080p, "1080p", 1080, false},
         {host::Resolution::Original5x, "5x", 1200, false},
@@ -105,17 +105,18 @@ int main() {
         require(saved == resolution.saved_key, "resolution writes its stable graphics.json key");
         config.res_option = nlohmann::json(resolution.saved_key).get<host::Resolution>();
         require(config.res_option == resolution.resolution, "saved resolution is restored without falling back to Original");
-        for (const int downsample : {0, 2, 4}) {
+        for (const int downsample : {0, 2, 3, 4}) {
             config.ds_option = downsample;
             previous = state;
             apply_live_graphics_config(state, config);
             require(state.resolution == Native::Resolution::Manual, "explicit multipliers do not follow window size");
             require(240.0 * state.resolutionMultiplier / state.downsampleMultiplier == resolution.height,
                 "every downsampling quality retains the selected output resolution");
-            const int expected_downsample = resolution.downsampling ? std::max(downsample, 1) : 1;
+            const int expected_downsample = !resolution.downsampling ? 1 :
+                resolution.height == 720 ? std::clamp(downsample, 1, 2) : std::max(downsample, 1);
             require(state.downsampleMultiplier == expected_downsample &&
                 240.0 * state.resolutionMultiplier == resolution.height * expected_downsample,
-                "higher multipliers ignore retained downsampling; Original modes keep supersampling");
+                "1x and 2x keep the selected supersampling, 3x is limited to 2x and higher multipliers ignore it");
             require(config.ds_option == downsample, "resolution application preserves saved downsampling preference");
             require(state.aspectRatio == Native::AspectRatio::Expand &&
                 state.extAspectRatio == Native::AspectRatio::Expand,

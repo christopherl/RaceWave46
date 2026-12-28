@@ -3089,6 +3089,7 @@ namespace RT64 {
                 std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
             workload.wr64WaterDetailSeconds = step.seconds;
             workload.wr64WaterDetailDelta = step.delta;
+            workload.wr64Wake = wr64ReadWake(RDRAM, size_t(RDRAMSize) + 1, wr64Course);
         }
         const auto wr64ReflectionDatum = workload.wr64RasterReflectionScope
             ? wr64ReadPlanarWaterDatum(RDRAM, size_t(RDRAMSize) + 1, wr64Course, wr64Players,

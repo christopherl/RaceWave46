@@ -15,6 +15,7 @@
 #include "common/rt64_wr64_frame_pacing_diagnostic.h"
 #include "common/rt64_wr64_ultrawide.h"
 #include "common/rt64_wr64_cpu_logo.h"
+#include "common/rt64_wr64_fxaa.h"
 #include "common/rt64_wr64_separate_windows.h"
 #include "rhi/rt64_render_hooks.h"
 
@@ -787,6 +788,8 @@ static constexpr int32_t Wr64PresentDrainFrames = 1;
                     renderParams.presentationResolutionScale = presentationResolutionScale;
                     renderParams.downsamplingScale = 1;
                     renderParams.filtering = filtering;
+                    renderParams.wr64Fxaa = getWr64Fxaa();
+                    renderParams.wr64BootLogo = scratchColorTarget && present.wr64CpuBootLogo;
                     renderParams.vi = &present.screenVI;
                     renderParams.removeBlackBorders = removeBlackBorders;
                     if (displayedSeparateRace) {

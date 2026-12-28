@@ -32,6 +32,9 @@ namespace RT64 {
             uint32_t textureWidth = 0;
             uint32_t textureHeight = 0;
             UserConfiguration::Filtering filtering = UserConfiguration::Filtering::Linear;
+            // Replace the configured scaling filter for the final image.
+            bool wr64Fxaa = false;
+            bool wr64BootLogo = false;
             const VI *vi = nullptr;
             bool removeBlackBorders = false;
             Wr64PresentRegion outputRegion;

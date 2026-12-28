@@ -6,8 +6,6 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <map>
-#include <set>
 #include <vector>
 
 namespace RT64 {
@@ -51,75 +49,105 @@ namespace RT64 {
             // Ascending source IDs make representatives independent of draw
             // traversal order. Group only accepted water: scenery at matching
             // coordinates must never contribute a normal.
-            std::vector<uint32_t> referenced = acceptedWaterIndices;
-            for (uint32_t vertex : referenced) {
+            // This runs for every presented frame, so it uses flat arrays: a
+            // continued wave sheet has several thousand vertices.
+            std::vector<uint8_t> isReferenced(vertexCount, 0);
+            for (uint32_t vertex : acceptedWaterIndices) {
                 if (vertex >= vertexCount) return reject("vertex-index-out-of-range");
+                isReferenced[vertex] = 1;
             }
-            std::sort(referenced.begin(), referenced.end());
-            referenced.erase(std::unique(referenced.begin(), referenced.end()), referenced.end());
+            std::vector<uint32_t> referenced;
+            for (uint32_t vertex = 0; vertex < vertexCount; ++vertex)
+                if (isReferenced[vertex]) referenced.push_back(vertex);
 
             using Key = std::array<uint32_t, 14>;
             using Face = std::array<uint32_t, 3>;
-            std::map<Key, uint32_t> groupByKey;
-            std::vector<uint32_t> groupByVertex(vertexCount, UINT32_MAX);
+            constexpr uint32_t None = UINT32_MAX;
+            size_t slots = 16;
+            while (slots < referenced.size() * 2) slots *= 2;
+            std::vector<uint32_t> groupBySlot(slots, None);
+            std::vector<Key> keys;
+            keys.reserve(referenced.size());
+            std::vector<uint32_t> groupByVertex(vertexCount, None);
             std::vector<uint32_t> representatives;
+            representatives.reserve(referenced.size());
             for (uint32_t vertex : referenced) {
+                // Exact bits (except canonical signed zero) and the draw's world
+                // transform prevent accidental welds. No distance tolerance.
                 Key key = {worldIndices[vertex], 0, 0, 0};
                 for (uint32_t component = 0; component < 3; ++component) {
                     float coordinate = posFloats[size_t(vertex) * 3 + component];
                     if (!std::isfinite(coordinate)) return reject("nonfinite-water-position");
-                    // IEEE signed zero is the same spatial position.
                     if (coordinate == 0.0f) coordinate = 0.0f;
                     std::memcpy(&key[component + 1], &coordinate, sizeof(coordinate));
                 }
                 if (!presentation.empty())
                     std::copy(presentation[vertex].begin(), presentation[vertex].end(), key.begin() + 4);
-                const auto inserted = groupByKey.emplace(key, uint32_t(representatives.size()));
-                if (inserted.second) representatives.push_back(vertex);
-                groupByVertex[vertex] = inserted.first->second;
+                uint64_t hash = 0;
+                for (uint32_t word : key) hash = (hash ^ word) * 0x9E3779B97F4A7C15ULL, hash ^= hash >> 32;
+                size_t slot = size_t(hash) & (slots - 1);
+                while (groupBySlot[slot] != None && keys[groupBySlot[slot]] != key) slot = (slot + 1) & (slots - 1);
+                if (groupBySlot[slot] == None) {
+                    groupBySlot[slot] = uint32_t(representatives.size());
+                    representatives.push_back(vertex);
+                    keys.push_back(key);
+                }
+                groupByVertex[vertex] = groupBySlot[slot];
             }
 
-            std::set<Face> uniqueFaces;
-            std::vector<std::vector<Face>> incident(representatives.size());
+            // Faces in submission order, chained once through each corner.
+            std::vector<Face> faces;
+            std::vector<uint32_t> nextLink;
+            faces.reserve(acceptedWaterIndices.size() / 3);
+            nextLink.reserve(acceptedWaterIndices.size());
+            std::vector<uint32_t> head(representatives.size(), None), valence(representatives.size(), 0);
             uint64_t incidentWords = 0;
             for (size_t index = 0; index < acceptedWaterIndices.size(); index += 3) {
-                const uint32_t a = groupByVertex[acceptedWaterIndices[index]];
-                const uint32_t b = groupByVertex[acceptedWaterIndices[index + 1]];
-                const uint32_t c = groupByVertex[acceptedWaterIndices[index + 2]];
-                if (a == b || a == c || b == c) continue;
-                Face canonical = {representatives[a], representatives[b], representatives[c]};
+                const uint32_t corner[3] = {groupByVertex[acceptedWaterIndices[index]],
+                    groupByVertex[acceptedWaterIndices[index + 1]], groupByVertex[acceptedWaterIndices[index + 2]]};
+                if (corner[0] == corner[1] || corner[0] == corner[2] || corner[1] == corner[2]) continue;
+                Face canonical = {representatives[corner[0]], representatives[corner[1]], representatives[corner[2]]};
                 std::sort(canonical.begin(), canonical.end());
-                // Repeated draw ranges or reverse-wound copies are one face.
-                // Winding is immaterial: the GPU orients area vectors upward.
-                if (!uniqueFaces.insert(canonical).second) continue;
-                if (incident[a].size() >= 64 || incident[b].size() >= 64 || incident[c].size() >= 64)
-                    return reject("water-valence-exceeds-64");
+                bool duplicate = false;
+                for (uint32_t link = head[corner[0]]; link != None && !duplicate; link = nextLink[link])
+                    duplicate = faces[link / 3] == canonical;
+                if (duplicate) continue;
+                for (uint32_t group : corner) if (valence[group] >= 64) return reject("water-valence-exceeds-64");
                 if (headerWords + incidentWords + 9 > MaxWords) return reject("adjacency-byte-offset-overflow");
-                incident[a].push_back(canonical);
-                incident[b].push_back(canonical);
-                incident[c].push_back(canonical);
+                for (uint32_t group : corner) {
+                    nextLink.push_back(head[group]);
+                    head[group] = uint32_t(nextLink.size() - 1);
+                    ++valence[group];
+                }
+                faces.push_back(canonical);
                 incidentWords += 9;
             }
 
-            std::vector<uint32_t> packed(size_t(headerWords), 0);
-            packed.reserve(size_t(headerWords + incidentWords));
+            std::vector<uint32_t> packed(size_t(headerWords + incidentWords), 0);
             std::vector<uint32_t> offsets(representatives.size(), 0);
             uint32_t populated = 0;
-            for (size_t group = 0; group < incident.size(); ++group) {
-                if (incident[group].empty()) continue;
-                offsets[group] = uint32_t(packed.size() * sizeof(uint32_t));
+            size_t cursor = size_t(headerWords);
+            for (size_t group = 0; group < representatives.size(); ++group) {
+                if (!valence[group]) continue;
+                offsets[group] = uint32_t(cursor * sizeof(uint32_t));
+                cursor += size_t(valence[group]) * 3;
                 ++populated;
-                for (const Face &face : incident[group]) packed.insert(packed.end(), face.begin(), face.end());
+                // The chain runs backwards.
+                size_t write = cursor;
+                for (uint32_t link = head[group]; link != None; link = nextLink[link]) {
+                    write -= 3;
+                    std::copy(faces[link / 3].begin(), faces[link / 3].end(), packed.begin() + write);
+                }
             }
             for (uint32_t vertex : referenced) {
                 const uint32_t group = groupByVertex[vertex];
                 packed[size_t(vertex) * 2] = offsets[group];
-                packed[size_t(vertex) * 2 + 1] = uint32_t(incident[group].size());
+                packed[size_t(vertex) * 2 + 1] = valence[group];
             }
             words.swap(packed);
             validNodes = populated;
             weldDuplicates = uint32_t(referenced.size() - representatives.size());
-            triangles = uint32_t(uniqueFaces.size());
+            triangles = uint32_t(faces.size());
             return true;
         }
     };

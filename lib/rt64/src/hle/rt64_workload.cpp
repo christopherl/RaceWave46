@@ -33,6 +33,7 @@ namespace RT64 {
         wr64WaterCurveActive = false;
         wr64WaterDetailSeconds = 0.0f;
         wr64WaterDetailDelta = 0.0f;
+        wr64Wake = {};
         wr64RasterShadowDistanceMode = 0;
         wr64RasterReflectionScope = false;
         wr64RasterReflectionPlaneY = 0.0f;
@@ -116,6 +117,7 @@ namespace RT64 {
         drawData.wr64NativeWaterDistance = {};
         drawData.wr64WaveDistance = {};
         drawData.wr64NativeWaveDistance = {};
+        drawData.wr64Ocean = {};
         drawData.faceIndices.clear();
         drawData.modifyPosUints.clear();
         drawData.rdpParams.clear();

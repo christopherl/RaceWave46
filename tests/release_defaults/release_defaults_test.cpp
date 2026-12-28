@@ -240,7 +240,7 @@ void profile_defaults_contract() {
     recomp::config::Config graphics("Graphics","graphics",true);
     registered_graphics_schema(graphics);
     for(const auto& [value,expected]:std::array<std::pair<json,uint32_t>,5>{{
-        {0,0},{2,2},{4,4},{nullptr,4},{3,4}}}) {
+        {0,0},{2,2},{3,3},{4,4},{nullptr,4}}}) {
         const auto directory=profile_directory/("downsampling-"+value.dump());
         fs::create_directories(directory);
         {std::ofstream file(directory/"graphics.json");file<<json{{"ds_option",value}}.dump();}

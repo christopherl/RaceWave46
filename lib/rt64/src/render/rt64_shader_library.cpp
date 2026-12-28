@@ -47,6 +47,8 @@
 #include "shaders/TextureResolveSamples8XPS.hlsl.spirv.h"
 #include "shaders/VideoInterfacePSRegular.hlsl.spirv.h"
 #include "shaders/VideoInterfacePSPixel.hlsl.spirv.h"
+#include "shaders/VideoInterfacePSFxaa.hlsl.spirv.h"
+#include "shaders/VideoInterfacePSBootLogo.hlsl.spirv.h"
 #include "shaders/FullScreenVS.hlsl.spirv.h"
 #include "shaders/Im3DVS.hlsl.spirv.h"
 #include "shaders/ComposePS.hlsl.spirv.h"
@@ -93,6 +95,8 @@
 #   include "shaders/TextureResolveSamples8XPS.hlsl.dxil.h"
 #   include "shaders/VideoInterfacePSRegular.hlsl.dxil.h"
 #   include "shaders/VideoInterfacePSPixel.hlsl.dxil.h"
+#   include "shaders/VideoInterfacePSFxaa.hlsl.dxil.h"
+#   include "shaders/VideoInterfacePSBootLogo.hlsl.dxil.h"
 #   include "shaders/FullScreenVS.hlsl.dxil.h"
 #   include "shaders/Im3DVS.hlsl.dxil.h"
 #   include "shaders/ComposePS.hlsl.dxil.h"
@@ -138,6 +142,8 @@
 #   include "shaders/TextureResolveSamples8XPS.hlsl.metal.h"
 #   include "shaders/VideoInterfacePSRegular.hlsl.metal.h"
 #   include "shaders/VideoInterfacePSPixel.hlsl.metal.h"
+#   include "shaders/VideoInterfacePSFxaa.hlsl.metal.h"
+#   include "shaders/VideoInterfacePSBootLogo.hlsl.metal.h"
 #   include "shaders/FullScreenVS.hlsl.metal.h"
 #   include "shaders/Im3DVS.hlsl.metal.h"
 #   include "shaders/ComposePS.hlsl.metal.h"
@@ -588,6 +594,8 @@ namespace RT64 {
         {
             std::unique_ptr<RenderShader> regularShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSRegularBlobDXIL, VideoInterfacePSRegularBlobSPIRV, VideoInterfacePSRegularBlobMSL, "PSMain", shaderFormat));
             std::unique_ptr<RenderShader> pixelShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSPixelBlobDXIL, VideoInterfacePSPixelBlobSPIRV, VideoInterfacePSPixelBlobMSL, "PSMain", shaderFormat));
+            std::unique_ptr<RenderShader> fxaaShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSFxaaBlobDXIL, VideoInterfacePSFxaaBlobSPIRV, VideoInterfacePSFxaaBlobMSL, "PSMain", shaderFormat));
+            std::unique_ptr<RenderShader> bootLogoShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSBootLogoBlobDXIL, VideoInterfacePSBootLogoBlobSPIRV, VideoInterfacePSBootLogoBlobMSL, "PSMain", shaderFormat));
 
             VideoInterfaceDescriptorSet nearestDescriptorSet(samplerLibrary.nearest.borderBorder.get());
             VideoInterfaceDescriptorSet linearDescriptorSet(samplerLibrary.linear.borderBorder.get());
@@ -612,6 +620,8 @@ namespace RT64 {
             layoutBuilder.end();
             videoInterfaceLinear.pipelineLayout = layoutBuilder.create(device);
             videoInterfacePixel.pipelineLayout = layoutBuilder.create(device);
+            videoInterfaceFxaa.pipelineLayout = layoutBuilder.create(device);
+            videoInterfaceBootLogo.pipelineLayout = layoutBuilder.create(device);
 
             pipelineDesc.pipelineLayout = videoInterfaceLinear.pipelineLayout.get();
             videoInterfaceLinear.pipeline = device->createGraphicsPipeline(pipelineDesc);
@@ -619,6 +629,14 @@ namespace RT64 {
             pipelineDesc.pixelShader = pixelShader.get();
             pipelineDesc.pipelineLayout = videoInterfacePixel.pipelineLayout.get();
             videoInterfacePixel.pipeline = device->createGraphicsPipeline(pipelineDesc);
+
+            pipelineDesc.pixelShader = fxaaShader.get();
+            pipelineDesc.pipelineLayout = videoInterfaceFxaa.pipelineLayout.get();
+            videoInterfaceFxaa.pipeline = device->createGraphicsPipeline(pipelineDesc);
+
+            pipelineDesc.pixelShader = bootLogoShader.get();
+            pipelineDesc.pipelineLayout = videoInterfaceBootLogo.pipelineLayout.get();
+            videoInterfaceBootLogo.pipeline = device->createGraphicsPipeline(pipelineDesc);
         }
     }
 

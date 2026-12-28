@@ -32,9 +32,19 @@ float4 PixelAntialiasing(float2 uv) {
     return SampleInput(uvTexspace / gConstants.textureResolution);
 }
 
+#if defined(WR64_FXAA)
+#include "Wr64Fxaa.hlsli"
+#elif defined(WR64_BOOT_LOGO)
+#include "Wr64BootLogo.hlsli"
+#endif
+
 float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET {
     const float2 sourceUV = gConstants.sourceUVOffset + uv * gConstants.sourceUVScale;
-#ifdef PIXEL_ANTIALIASING
+#if defined(WR64_FXAA)
+    return wr64Fxaa((sourceUV / gConstants.textureResolution) * gConstants.videoResolution);
+#elif defined(WR64_BOOT_LOGO)
+    return wr64BootLogo(sourceUV * gConstants.videoResolution);
+#elif defined(PIXEL_ANTIALIASING)
     return PixelAntialiasing(sourceUV);
 #else
     return SampleInput((sourceUV / gConstants.textureResolution) * gConstants.videoResolution);

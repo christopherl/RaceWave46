@@ -39,9 +39,17 @@ namespace ultramodern {
         }
 
         constexpr bool resolution_supports_downsampling(Resolution resolution) {
-            // Scales above 2x render directly at their selected height. A saved
+            // Scales above 3x render directly at their selected height. A saved
             // 4x downsampling quality must not multiply the 4.5x scale again.
-            return resolution == Resolution::Original || resolution == Resolution::Original2x;
+            return resolution == Resolution::Original || resolution == Resolution::Original2x ||
+                resolution == Resolution::Fixed720p;
+        }
+
+        // The factor actually used for a saved choice. The rendered image never
+        // exceeds 8x (1920 lines), so 3x resolution is limited to 2x downsampling.
+        constexpr int effective_downsampling(Resolution resolution, int selected) {
+            if (selected <= 1 || !resolution_supports_downsampling(resolution)) return 1;
+            return (resolution == Resolution::Fixed720p && selected > 2) ? 2 : selected;
         }
         enum class WindowMode {
             Windowed,

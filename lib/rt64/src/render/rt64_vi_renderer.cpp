@@ -66,6 +66,11 @@ namespace RT64 {
             break;
         }
 
+        if (p.wr64BootLogo || p.wr64Fxaa) {
+            shader = p.wr64BootLogo ? &p.shaderLibrary->videoInterfaceBootLogo : &p.shaderLibrary->videoInterfaceFxaa;
+            sampler = p.shaderLibrary->samplerLibrary.linear.borderBorder.get();
+        }
+
         if ((descriptorSet == nullptr) || (descriptorSetSampler != sampler)) {
             descriptorSet = std::make_unique<VideoInterfaceDescriptorSet>(sampler, p.device);
             descriptorSetSampler = sampler;

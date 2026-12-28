@@ -12,6 +12,7 @@
 #include "common/rt64_user_configuration.h"
 #include "common/rt64_wr64_water_adjacency.h"
 #include "common/rt64_wr64_water_detail.h"
+#include "common/rt64_wr64_water_foam.h"
 #include "common/rt64_wr64_rt_actor_shadow.h"
 #include "common/rt64_wr64_rt_fence_proxy_cache.h"
 #include "hle/rt64_framebuffer_manager.h"
@@ -135,6 +136,8 @@ namespace RT64 {
             uint32_t drawIndex;
             uint32_t racerMask;
         };
+        Wr64WaterFoamMap wr64FoamMap;
+        uint64_t wr64FoamWorkload = UINT64_MAX;
         struct Wr64RTParams {
             interop::float4 camera;
             uint32_t debugView = 0;
@@ -160,14 +163,19 @@ namespace RT64 {
             interop::float4 qualityOptions = {}; // Reflection ray distance, actor shadow samples, reserved.
             interop::float4 waterDetail = {}; // Strength, clock in seconds, curve amount, clip z of the camera.
             interop::float4 waterClipUp = {}; // Clip space change per unit of world height.
+            interop::float4 waterSun = {}; // Direction toward the glittering light, strength.
+            interop::float4 waterSunColor = {}; // Color, amount of the light and foam effects.
+            interop::float4 foamMap = {}; // First cell x and z, cells per world unit, enabled.
+            std::array<uint8_t, Wr64WaterFoamMap::PackedBytes> foamCells = {};
         };
-        static_assert(sizeof(Wr64RTParams) == 3760, "WR64 reflection constants must match the water shader");
+        static_assert(sizeof(Wr64RTParams) == 3808 + Wr64WaterFoamMap::PackedBytes, "WR64 reflection constants must match the water shader");
 
         // One owner per native race view. GPU allocations and descriptor sets
         // survive together until the workload queue's existing completion fence.
         struct Wr64RTView {
             uint32_t projection = UINT32_MAX;
             uint32_t nativeRaceView = 0;
+            float foamForward[2] = {};
             std::unique_ptr<FramebufferRendererDescriptorCommonSet> descriptor;
             bool prepared = false;
             bool scopeSeen = false;
