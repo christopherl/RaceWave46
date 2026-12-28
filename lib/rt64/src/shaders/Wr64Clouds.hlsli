@@ -1,8 +1,9 @@
 #ifndef WR64_CLOUDS_INCLUDED
 #define WR64_CLOUDS_INCLUDED
-// The game's clouds are one 64x32 tile repeated over the whole sky. Its shapes,
-// colors and drift stay in charge; the structure inside them, the frayed edges
-// and the light on them are computed. wr64SkyU is zero for every other draw.
+// The game's clouds are one 64x32 tile repeated over the whole sky. These take
+// their place: computed cumulus fields that never repeat, below a thin veil.
+// The tile still gives them their tone and the layer its drift. wr64SkyU is
+// zero for every other draw.
 #define WR64_SKY_BACKDROP -1.0e9f
 
 float wr64CloudHash(uint h) {
@@ -24,18 +25,30 @@ float wr64CloudNoise(float2 p) {
 // Shape of the cloud at this pixel, for the storm's gaps.
 static float wr64CloudHere = 0.5f;
 
-// Detail smaller than a pixel fades to its average instead of flickering.
-float wr64CloudShape(float2 p, float footprint) {
+float2 wr64CloudTurn(float2 p) {
+    return float2(p.x * 1.62f - p.y * 1.18f, p.x * 1.18f + p.y * 1.62f) + 7.3f;
+}
+
+// Round lumps with creases between them, like cumulus. Detail smaller than a
+// pixel fades to its average instead of flickering.
+float wr64CloudPuffs(float2 p, float footprint, uint octaves) {
     float sum = 0.0f, weight = 0.5f;
-    for (uint octave = 0; octave < 5; ++octave) {
+    for (uint octave = 0; octave < octaves; ++octave) {
         const float fade = saturate(1.5f - footprint * 1.5f);
-        if (fade <= 0.0f) { sum += weight * 2.0f * 0.5f; return sum; }
-        sum += weight * lerp(0.5f, wr64CloudNoise(p), fade);
-        p = float2(p.x * 1.62f - p.y * 1.18f, p.x * 1.18f + p.y * 1.62f) + 7.3f;
+        const float lump = abs(wr64CloudNoise(p) * 2.0f - 1.0f);
+        sum += weight * lerp(0.36f, lump, fade);
+        p = wr64CloudTurn(p);
         footprint *= 2.0f;
         weight *= 0.5f;
     }
-    return sum + weight;
+    return sum;
+}
+
+// Thickness of the cumulus layer: broad fields decide where clouds stand, the
+// lumps shape them. Negative is open sky.
+float wr64CloudMass(float2 p, float tile, float footprint, uint octaves) {
+    const float field = wr64CloudNoise(p * 0.21f + 11.0f) * 0.62f + wr64CloudNoise(p * 0.53f + 31.0f) * 0.38f;
+    return (field - 0.50f) * 1.55f + (wr64CloudPuffs(p * 0.80f, footprint * 0.80f, octaves) - 0.30f) * 0.95f + (tile - 0.5f) * 0.22f;
 }
 
 float4 wr64Clouds(float4 tile, float2 uv, float2 unwrap, float footprint) {
@@ -43,22 +56,32 @@ float4 wr64Clouds(float4 tile, float2 uv, float2 unwrap, float footprint) {
     const float2 p = (uv + unwrap) * Scale;
     const float size = footprint * Scale;
     const float2 bend = float2(wr64CloudNoise(p * 0.45f + 3.1f), wr64CloudNoise(p * 0.45f + 21.7f)) - 0.5f;
-    const float2 q = p + bend * 1.5f;
-    // Billows: rounded lumps with sharp creases between them.
-    const float shape = wr64CloudShape(q, size);
-    wr64CloudHere = shape;
-    const float lumps = 1.0f - abs(wr64CloudShape(q * 0.62f + 40.0f, max(size * 0.62f, 0.30f)) * 2.0f - 1.0f) * 1.6f;
-    const float broad = wr64CloudNoise(p * 0.11f + 11.0f);
-    const float mass = tile.a * 0.80f + 0.06f + (shape - 0.5f) * 1.25f + (lumps - 0.62f) * 0.28f + (broad - 0.5f) * 0.35f;
-    const float cover = smoothstep(0.30f, 0.74f, mass);
-    // The side facing the light is brighter, thick undersides are darker.
-    const float toward = wr64CloudShape(q + float2(0.34f, 0.24f), max(size, 0.24f));
-    const float relief = clamp((shape - toward) * 1.9f, -0.20f, 0.20f);
-    const float body = lerp(1.08f, 0.86f, smoothstep(0.55f, 1.15f, mass));
+    const float2 q = p + bend * 0.9f;
+    const float mass = wr64CloudMass(q, tile.a, size, 5);
+    wr64CloudHere = saturate(mass + 0.5f);
+    // Distant edges are softer than a pixel can show.
+    const float soft = 0.16f + saturate(size) * 0.20f;
+    const float cumulus = smoothstep(0.0f, soft, mass);
+    // Light has to pass the cloud between here and the sun.
+    const float2 toLight = float2(0.42f, 0.30f);
+    const float shade = max(wr64CloudMass(q + toLight, tile.a, max(size, 0.12f), 3), 0.0f) * 0.60f +
+        max(wr64CloudMass(q + toLight * 2.4f, tile.a, max(size, 0.30f), 2), 0.0f) * 0.40f;
+    const float light = exp(-shade * 3.2f);
+    const float core = smoothstep(0.10f, 0.75f, mass);
+    const float body = lerp(0.70f, 1.10f, light) * lerp(1.04f, 0.90f, core);
+    // A thin, high veil drawn out by the wind fills some of the open sky.
+    const float2 wind = float2(p.x * 0.80f + p.y * 0.60f, p.y * 0.80f - p.x * 0.60f);
+    const float strands = wr64CloudNoise(float2(wind.x * 0.16f, wind.y * 0.75f) + bend * 1.6f + 57.0f) * 0.65f +
+        lerp(0.5f, wr64CloudNoise(float2(wind.x * 0.45f, wind.y * 2.3f) + bend * 2.0f + 83.0f), saturate(1.5f - size * 3.0f)) * 0.35f;
+    const float veil = smoothstep(0.46f, 0.92f, strands) * 0.42f;
     // The tile's own shading is a blur; keep its tone, not its smears.
     // Where it is nearly transparent its color is black: thin cloud is bright.
-    const float3 tone = lerp(0.93f, lerp(tile.rgb, sqrt(saturate(tile.rgb)), 0.75f), smoothstep(0.30f, 0.85f, tile.a));
-    return float4(saturate(tone * body * (1.0f + relief)), cover);
+    const float3 tone = lerp(0.95f, lerp(tile.rgb, sqrt(saturate(tile.rgb)), 0.75f), smoothstep(0.30f, 0.85f, tile.a) * 0.70f);
+    // Shadows take a little blue from the sky around them.
+    const float3 cool = lerp(float3(0.93f, 0.98f, 1.07f), float3(1.0f, 1.0f, 1.0f), saturate(light * 1.3f));
+    const float cover = cumulus * 0.97f + (1.0f - cumulus * 0.97f) * veil;
+    const float3 color = lerp(tone * 1.04f, tone * body * cool, cumulus);
+    return float4(saturate(color), cover);
 }
 
 // Storm: where the clouds tear open, bright sky shows with glowing rims.

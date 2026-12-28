@@ -42,17 +42,18 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 | **HUD placement** | Original, 16:9 and expanded placement choices. |
 | **HUD & Menu Filtering** | Original, Light and Enhanced filtering for supported original game text and HUD textures. |
 | **Field of View** | Up to 10 extra degrees for the chase camera in one-player and two-player races. |
-| **Wave Roundness** | Adjustable rounding of rendered waves, with 50% as the default. With Direct3D 12, races draw smoothly curved waves at their original height; other cases use the previous height filter. |
+| **Wave Roundness** | Adjustable rounding of rendered waves for each course, with 50% as the default. With Direct3D 12, races draw smoothly curved waves at their original height; other cases use the previous height filter. |
 | **Window modes** | Fullscreen startup, windowed play and fullscreen toggling with F11 or Alt+Enter. |
 
 ### Water, sky, shadows and visibility
 
 | Feature | Details |
 | --- | --- |
-| **Water Detail** | Fine ripples, livelier glints and light foam in each course's own water colors. Off by default; wave shape and handling stay the same. |
+| **Water Settings per Course** | Water Detail, Wave Roundness and Water Light and Foam are saved separately for every course. Water Settings For selects the course whose settings are shown. |
+| **Water Detail** | Fine ripples, livelier glints and light foam in each course's own water colors. Defaults: Dolphin Park, Sunny Beach and Sunset Bay 10%, Port Blue 25%, Drake Lake 50%, Marine Fortress 95%, the other courses 0%. Wave shape and handling stay the same. |
 | **Dolphin Park Ocean (Trial)** | Replaces the waves of Dolphin Park with a simulated ocean with surf, drifting whitecaps and occasional high waves. Jet skis and wakes react to it. Off by default; other courses never change. |
 | **Marine Fortress Storm (Trial)** | Adds high, steep storm waves on top of the course's own, with almost black water, glowing crests, torn foam and a darker sky. Nearer waves hide those behind them. Jet skis react to it. Off by default; other courses never change. |
-| **Sky Detail** | Enhanced gives the clouds of every course fine structure, frayed edges and light, and smooths the sky behind them. Shapes, colors and drift stay those of the course. |
+| **Sky Detail** | Enhanced replaces the repeating cloud texture of every course with computed cumulus clouds and a high veil that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. |
 | **Water On Camera** | Throws drops at the camera when the craft slaps down after a high jump; diving in cleanly keeps it dry. One player only. |
 | **Water Reflections** | Original, Rasterized or Ray Traced rendering. The added methods reflect scenery and objects on the water. |
 | **Independent Sky Reflections** | A separate switch and choice of Rasterized or Ray Traced reflections for the sky and celestial effects. |

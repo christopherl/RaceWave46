@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "rt64_wr64_course_water.h"
+
 namespace RT64 {
     struct Wr64RTSettings {
         bool reflections;
@@ -42,8 +44,8 @@ namespace RT64 {
         inline std::atomic_uint32_t value{Shadows | RasterSky | (100u << ReflectionDistanceShift) |
             (16u << ShadowSamplesShift) | (100u << RasterSkyStrengthShift)};
 
-        // The packed word above is full, and this choice stands on its own.
-        inline std::atomic_uint32_t waterDetail{0u};
+        // The packed word above is full, and every course has its own strength.
+        inline Wr64PerCourse<uint32_t> waterDetail{0u};
 
         inline void setField(uint32_t mask, uint32_t selected) {
             uint32_t previous = value.load(std::memory_order_relaxed);
@@ -109,13 +111,17 @@ namespace RT64 {
             selected << Wr64RTSettingsDetail::RasterSkyStrengthShift);
     }
 
-    inline void setWr64WaterDetail(double percent) {
+    inline void setWr64WaterDetail(uint32_t course, double percent) {
         // Unlike the quality settings, an invalid request means native water.
-        Wr64RTSettingsDetail::waterDetail.store(std::isfinite(percent)
-            ? Wr64RTSettingsDetail::quantize(percent, 0u, 100u, 5u) : 0u, std::memory_order_relaxed);
+        Wr64RTSettingsDetail::waterDetail.set(course, std::isfinite(percent)
+            ? Wr64RTSettingsDetail::quantize(percent, 0u, 100u, 5u) : 0u);
     }
 
-    inline Wr64RTSettings getWr64RTSettings() {
+    // Without a course, Water Detail reports the strongest of all courses:
+    // startup prepares the shaders before any course is known.
+    inline constexpr uint32_t Wr64AnyCourse = UINT32_MAX;
+
+    inline Wr64RTSettings getWr64RTSettings(uint32_t course = Wr64AnyCourse) {
         const uint32_t selected = Wr64RTSettingsDetail::value.load(std::memory_order_relaxed);
         return { (selected & Wr64RTSettingsDetail::Reflections) != 0,
             (selected & Wr64RTSettingsDetail::Shadows) != 0,
@@ -127,7 +133,8 @@ namespace RT64 {
             (selected & Wr64RTSettingsDetail::RasterShadows) != 0,
             (selected & Wr64RTSettingsDetail::RasterReflections) != 0,
             (selected & Wr64RTSettingsDetail::RasterShadowDistanceMask) >> Wr64RTSettingsDetail::RasterShadowDistanceShift,
-            Wr64RTSettingsDetail::waterDetail.load(std::memory_order_relaxed) };
+            course == Wr64AnyCourse ? Wr64RTSettingsDetail::waterDetail.highest()
+                : course < Wr64CourseCount ? Wr64RTSettingsDetail::waterDetail.get(course) : 0u };
     }
 
     // Parked AO/blur prototypes remain available to isolated development

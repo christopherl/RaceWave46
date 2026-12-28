@@ -25,6 +25,8 @@
 #include "common/rt64_wr64_celestial_identity.h"
 #include "common/rt64_wr64_rt_view.h"
 #include "common/rt64_wr64_water_roundness.h"
+#include "common/rt64_wr64_course_water.h"
+#include "common/rt64_wr64_sky_detail.h"
 #include "common/rt64_wr64_water_detail.h"
 #include "common/rt64_wr64_far_water_distance.h"
 
@@ -4751,8 +4753,8 @@ namespace RT64 {
     // the startup seed for non-frontend and first-run configurations; zero
     // preserves the milestone geometry byte-for-byte and 0.5 moves each
     // eligible height halfway toward its six-neighbour mean.
-    static std::atomic<float> &wr64WaterLaplacianStrengthStorage() {
-        static std::atomic<float> strength = []() {
+    static Wr64PerCourse<float> &wr64WaterLaplacianStrengthStorage() {
+        static Wr64PerCourse<float> strength([]() {
             const char *value = std::getenv(
                 "WR64_WATER_LAPLACIAN_STRENGTH");
             if ((value == nullptr) || (value[0] == '\0')) return 0.0f;
@@ -4766,20 +4768,17 @@ namespace RT64 {
             }
 
             return std::clamp(parsed, 0.0f, 1.0f);
-        }();
+        }());
         return strength;
     }
 
-    void setWr64WaterLaplacianStrength(float strength) {
+    void setWr64WaterLaplacianStrength(uint32_t course, float strength) {
         if (!std::isfinite(strength)) strength = 0.0f;
-        wr64WaterLaplacianStrengthStorage().store(
-            std::clamp(strength, 0.0f, 1.0f),
-            std::memory_order_relaxed);
+        wr64WaterLaplacianStrengthStorage().set(course, std::clamp(strength, 0.0f, 1.0f));
     }
 
-    float getWr64WaterLaplacianStrength() {
-        return wr64WaterLaplacianStrengthStorage().load(
-            std::memory_order_relaxed);
+    float getWr64WaterLaplacianStrength(uint32_t course) {
+        return wr64WaterLaplacianStrengthStorage().get(course);
     }
 
     static bool wr64WaterBridgeStitchEnabled() {
@@ -6110,7 +6109,7 @@ namespace RT64 {
         // the 72-vertex exterior loop is intentionally left untouched to keep
         // the accepted annulus seam and coverage construction invariant.
         const float laplacianStrength = wr64WaterRoundness(
-            getWr64WaterLaplacianStrength(), workload.wr64WaterCurveActive).filter;
+            getWr64WaterLaplacianStrength(workload.wr64RtCourse), workload.wr64WaterCurveActive).filter;
         uint32_t smoothedLogicalVertices = 0U;
         uint32_t smoothedPhysicalVertices = 0U;
         uint32_t preservedBoundaryVertices = 0U;
@@ -8030,7 +8029,9 @@ namespace RT64 {
         // Coverage topology must exist before call hashes are paired. Mutating
         // triangle counts after matching makes this frame's stored workload
         // disagree with the next native frame and silently kills interpolation.
-        const float splitRoundnessStrength = getWr64WaterLaplacianStrength();
+        // All workloads of one frame belong to the same course.
+        const float splitRoundnessStrength = !workloads.empty() && workloads.front() < workloadQueue.workloads.size()
+            ? getWr64WaterLaplacianStrength(workloadQueue.workloads[workloads.front()].wr64RtCourse) : 0.0f;
         bool nativeFarWaterScope = false;
         for (uint32_t index : workloads) if (index < workloadQueue.workloads.size()) {
             const auto &scope = workloadQueue.workloads[index].wr64FarWaterDistanceViewScope;
@@ -8371,6 +8372,21 @@ namespace RT64 {
             ModifiedBuffers skyModified;
             wr64SkyTexcoordFixSplitWorkload(workloadQueue, workloadIndex, skyModified);
             if (!skyModified.empty()) workloadsModified[workloadIndex].merge(skyModified);
+        }
+
+        // Where the whole cloud layer was followed, its measured motion
+        // replaces that of the seven vertices, which also jump on their own.
+        for (const uint32_t workloadIndex : workloads) {
+            Workload &workload = workloadQueue.workloads[workloadIndex];
+            const auto cameraMatched = [&](uint32_t view) {
+                return workloadIndex < frameMap.workloads.size() &&
+                    view < frameMap.workloads[workloadIndex].viewProjections.size() &&
+                    frameMap.workloads[workloadIndex].viewProjections[view].mapped;
+            };
+            if (wr64FinalizeSkyMotion(workload, cameraMatched)) {
+                workloadsModified[workloadIndex].positionVelocity = true;
+                workloadsModified[workloadIndex].texcoordVelocity = true;
+            }
         }
 
         // Extend the final native sky position/UV velocities with exactly the

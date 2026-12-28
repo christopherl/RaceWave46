@@ -14,6 +14,7 @@
 #include <chrono>
 #include <fstream>
 #include <mutex>
+#include <vector>
 
 #include "SDL.h"
 
@@ -94,7 +95,6 @@ EnhancementAvailability enhancement_controls_available{};
 constexpr double DefaultWaveRoundnessPercent = 50.0;
 constexpr const char *EnhancementsTabName = "Enhancements";
 constexpr const char *EnhancementsTabId = "enhancements";
-constexpr const char *WaveRoundnessOptionId = "wave_roundness";
 constexpr const char *UsaAspectDescription =
     "Original uses this USA build's native 16:9 view. Expand matches wider windows, including ultrawide displays.";
 
@@ -300,9 +300,48 @@ double initialWaveRoundnessPercent() {
     return std::clamp(parsed, 0.0, 1.0) * 100.0;
 }
 
-void applyWaveRoundness(double percent) {
-    RT64::setWr64WaterLaplacianStrength(
-        float(std::clamp(percent, 0.0, 100.0) / 100.0));
+void registerCourseWater(recomp::config::Config& enhancementsConfig, double initialRoundness) {
+    std::vector<recomp::config::ConfigOptionEnumOption> courses;
+    for (uint32_t course = 0; course < CourseWaters.size(); ++course)
+        courses.emplace_back(course, CourseWaters[course].key, CourseWaters[course].name);
+    enhancementsConfig.add_enum_option(WaterCourseOptionId, "Water Settings For",
+        "Every course has its own water. Choose a course here to see and change its Water Detail, Wave Roundness and Water Light and Foam below. The choice only selects which settings are shown.",
+        courses, 0u);
+    enhancementsConfig.add_option_change_callback(WaterCourseOptionId,
+        [&enhancementsConfig](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+            recomp::config::OptionChangeContext) {
+            show_course_water_options(enhancementsConfig, std::get<uint32_t>(value));
+        });
+    for (uint32_t course = 0; course < CourseWaters.size(); ++course) {
+        const std::string suffix = std::string(": ") + CourseWaters[course].name;
+        const std::string detail = course_water_option("water_detail", course);
+        enhancementsConfig.add_number_option(detail, "Water Detail" + suffix,
+            "Adds fine ripples, livelier glints and light foam on steep crests, using the course's original water colors and light. 0% keeps the original water surface. Works together with Wave Roundness, which sets the shape of the waves, and with every reflection and shadow choice. Wave height and handling stay the same.\n\nRequires Direct3D 12. Two-player support requires Enhanced visual detail before loading the race. Applies immediately.",
+            0.0, 100.0, 5.0, 0, true, CourseWaters[course].detail);
+        enhancementsConfig.add_option_change_callback(detail,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64WaterDetail(course, std::get<double>(value));
+            });
+        const std::string roundness = course_water_option("wave_roundness", course);
+        enhancementsConfig.add_number_option(roundness, "Wave Roundness" + suffix,
+            "Rounds the waves in one-player and two-player modes. 0% keeps the original faceted waves; 50% is the recommended rounded look. With Direct3D 12, races draw smoothly curved waves at their original height up to 50%, and higher values also calm the waves. Handling stays the same. Changes apply immediately.",
+            0.0, 100.0, 1.0, 0, true, initialRoundness);
+        enhancementsConfig.add_option_change_callback(roundness,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64WaterLaplacianStrength(course,
+                    float(std::clamp(std::get<double>(value), 0.0, 100.0) / 100.0));
+            });
+        const std::string effects = course_water_option("water_effects", course);
+        enhancementsConfig.add_bool_option(effects, "Water Light and Foam" + suffix,
+            "Adds a glittering path toward the sun, light shining through wave crests, wakes that stay on the water for several seconds and foam along the shore. Uses the strength of Water Detail and needs it above 0%. Purely visual.\n\nRequires Direct3D 12. Shore foam also requires Rasterized Water Reflections and Shadows. Applies immediately.", true);
+        enhancementsConfig.add_option_change_callback(effects,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::wr64WaterEffects.set(course, std::get<bool>(value));
+            });
+    }
 }
 
 void applyWaterReflections(uint32_t mode) {
@@ -395,6 +434,7 @@ bool loadReflectionProfile(recomp::config::Config& config) {
     const bool loaded = config.load_config([&](nlohmann::json& profile) {
         if (!profile.is_object()) return false;
         changed = migrateReflectionProfile(profile);
+        changed |= migrate_course_water_profile(profile);
         if (changed) migrated = profile;
         return true;
     });
@@ -534,7 +574,7 @@ void configure() {
         RT64::setWr64ShadowSamples(16.0);
         RT64::setWr64RasterShadowDistance(0u);
         RT64::setWr64RasterSkyStrength(100.0);
-        RT64::setWr64WaterDetail(0.0);
+        for (uint32_t course = 0; course < CourseWaters.size(); ++course) RT64::setWr64WaterDetail(course, 0.0);
         RT64::setWr64CloudCoverageMode(0u);
         initializeUiFilterDiagnostic();
         initializeRTReflectionDiagnostic();
@@ -619,7 +659,6 @@ void configure() {
         // configuration; after that, the saved frontend setting is the
         // authoritative value.
         const double initialRoundness = initialWaveRoundnessPercent();
-        applyWaveRoundness(initialRoundness);
 
         recomp::config::Config &enhancementsConfig =
             recompui::config::create_config_tab(
@@ -669,39 +708,7 @@ void configure() {
                     std::snprintf(details, sizeof(details), "selected=%u renderer=%u", mode, RT64::getWr64UiFilter());
                     RT64::wr64UiFilterDiagnostic("setting", details));
             });
-        enhancementsConfig.add_number_option(
-            WaveRoundnessOptionId,
-            "Wave Roundness",
-            "Rounds the waves in one-player and two-player modes. 0% keeps the original faceted waves; 50% is the recommended rounded look. With Direct3D 12, races draw smoothly curved waves at their original height up to 50%, and higher values also calm the waves. Handling stays the same. Changes apply immediately.",
-            0.0,
-            100.0,
-            1.0,
-            0,
-            true,
-            initialRoundness);
-        enhancementsConfig.add_option_change_callback(
-            WaveRoundnessOptionId,
-            [](recomp::config::ConfigValueVariant currentValue,
-                recomp::config::ConfigValueVariant,
-                recomp::config::OptionChangeContext)
-            {
-                applyWaveRoundness(std::get<double>(currentValue));
-            });
-        enhancementsConfig.add_number_option("water_detail", "Water Detail",
-            "Adds fine ripples, livelier glints and light foam on steep crests, using each course's original water colors and light. 0% keeps the original water surface; 50% is recommended. Works together with Wave Roundness, which sets the shape of the waves, and with every reflection and shadow choice. Wave height and handling stay the same.\n\nRequires Direct3D 12. Two-player support requires Enhanced visual detail before loading the race. Applies immediately.",
-            0.0, 100.0, 5.0, 0, true, 0.0);
-        enhancementsConfig.add_option_change_callback("water_detail",
-            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
-                recomp::config::OptionChangeContext) {
-                RT64::setWr64WaterDetail(std::get<double>(value));
-            });
-        enhancementsConfig.add_bool_option("water_effects", "Water Light and Foam",
-            "Adds a glittering path toward the sun, light shining through wave crests, wakes that stay on the water for several seconds and foam along the shore. Uses the strength of Water Detail and needs it above 0%. Purely visual.\n\nRequires Direct3D 12. Shore foam also requires Rasterized Water Reflections and Shadows. Applies immediately.", true);
-        enhancementsConfig.add_option_change_callback("water_effects",
-            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
-                recomp::config::OptionChangeContext) {
-                RT64::wr64WaterEffects.store(std::get<bool>(value), std::memory_order_relaxed);
-            });
+        registerCourseWater(enhancementsConfig, initialRoundness);
         enhancementsConfig.add_bool_option("dolphin_ocean", "Dolphin Park Ocean (Trial)",
             "Replaces the waves of Dolphin Park with a simulated ocean: thousands of overlapping waves, surf breaking on the beaches, whitecaps drifting with the wind and now and then a group of higher waves. Unlike the other water choices this is not only visual: jet skis, wakes and everything else afloat react to the new waves. Other courses are never changed.\n\nApplies immediately.", false);
         enhancementsConfig.add_option_change_callback("dolphin_ocean",
@@ -790,7 +797,7 @@ void configure() {
                 RT64::setWr64Lens(std::get<uint32_t>(value) == 1U);
             });
         enhancementsConfig.add_enum_option("sky_detail", "Sky Detail",
-            "Enhanced gives the clouds of every course fine structure, frayed edges and light, and smooths the sky behind them. Shapes, colors and drift stay those of the course. Applies immediately.",
+            "Enhanced replaces the repeating cloud texture of every course with computed clouds that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. Applies immediately.",
             {{0u, "Original"}, {1u, "Enhanced"}}, 1u);
         enhancementsConfig.add_option_change_callback("sky_detail",
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,

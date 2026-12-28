@@ -43,9 +43,7 @@ def balanced(start, opening, closing):
 
 
 registrations = []
-for method, option in (("add_number_option", "water_detail"),
-                       ("add_option_change_callback", "water_detail"),
-                       ("add_enum_option", "water_reflections"),
+for method, option in (("add_enum_option", "water_reflections"),
                        ("add_bool_option", "rt_sky_reflections"),
                        ("add_enum_option", "sky_reflection_method"),
                        ("add_number_option", "raster_sky_strength"),
@@ -66,8 +64,11 @@ for method, option in (("add_number_option", "water_detail"),
     registrations.append((start, balanced(start, "(", ")") + ";"))
 # Keep production order: dependent options must exist before load callbacks.
 registrations = [text for _, text in sorted(registrations)]
+assert "registerCourseWater(enhancementsConfig, initialRoundness);" in source
+registrations.insert(0, "registerCourseWater(enhancementsConfig, 50.0);")
 bridges = [balanced(source.index(signature), "{", "}") for signature in
-           ("void applyWaterReflections(uint32_t mode)", "void applyRayTracedShadows(bool enabled)",
+           ("void registerCourseWater(recomp::config::Config& enhancementsConfig, double initialRoundness)",
+            "void applyWaterReflections(uint32_t mode)", "void applyRayTracedShadows(bool enabled)",
             "void applyShadowMethod(uint32_t method)",
             "void applySkyReflections(bool enabled)",
             "void applySkyReflectionMethod(uint32_t method)",
@@ -88,7 +89,9 @@ output.write_text("\n".join([
     '#include "common/rt64_wr64_rt_settings.h"',
     '#include "wr64_enhancement_controls.hpp"',
     '#include <chrono>', '#include <fstream>', '#include <mutex>',
-    'using wr64::frontend::update_enhancement_controls;',
+    '#include "common/rt64_wr64_water_foam.h"', '#include <algorithm>', '#include <vector>',
+    'using namespace wr64::frontend;',
+    'namespace RT64 { void setWr64WaterLaplacianStrength(uint32_t course, float strength); }',
     'wr64::frontend::EnhancementAvailability enhancement_controls_available{true, true};',
     *diagnostics, *bridges,
     'void registered_reflection_schema(recomp::config::Config& enhancementsConfig) {',

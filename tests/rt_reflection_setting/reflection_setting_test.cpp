@@ -1,3 +1,4 @@
+#include "common/rt64_wr64_water_foam.h"
 #include "librecomp/config.hpp"
 #include "librecomp/game.hpp"
 #include "common/rt64_wr64_rt_diagnostics.h"
@@ -39,6 +40,7 @@ using Json = nlohmann::json;
 using Availability = wr64::frontend::EnhancementAvailability;
 fs::path profileDirectory;
 unsigned assertions = 0;
+float publishedRoundness[9] = {};
 void require(bool condition, const char* message) {
     ++assertions;
     if (!condition) throw std::runtime_error(message);
@@ -64,8 +66,12 @@ void controls(const Config& config, bool water, bool sky, uint32_t method, bool 
     Availability available = {true, true}) {
     require(!hidden(config, "water_reflections") && !hidden(config, "rt_sky_reflections"),
         "Independent water/sky controls were hidden");
-    require(!hidden(config, "water_detail") && disabled(config, "water_detail") == !available.d3d12,
-        "Water Detail availability does not match renderer support");
+    for (uint32_t course = 0; course < 9; ++course) {
+        const auto id = wr64::frontend::course_water_option("water_detail", course);
+        const uint32_t shown = std::get<uint32_t>(config.get_option_value("water_course"));
+        require(hidden(config, id.c_str()) == (course != shown) && disabled(config, id.c_str()) == !available.d3d12,
+            "Water Detail availability does not match the selected course or renderer support");
+    }
     require(disabled(config, "rt_sky_reflections") == !available.d3d12,
         "Sky toggle availability does not match renderer support");
     require(hidden(config, "sky_reflection_method") == !sky, "Sky method did not hide with Sky Reflections off");
@@ -235,13 +241,43 @@ void schema_and_combinations() {
     require(samples.min == 4 && samples.max == 16 && samples.step == 4 && samples.default_value == 16 &&
         !samples.percent && samples.precision == 0, "Shadow quality range changed");
 
-    const auto& detail = std::get<recomp::config::ConfigOptionNumber>(config.get_option("water_detail").variant);
-    require(detail.min == 0 && detail.max == 100 && detail.step == 5 && detail.default_value == 0 && detail.percent,
-        "Water Detail must default to the original water");
-    config.update_option_value("water_detail", 50.0);
-    require(RT64::getWr64RTSettings().waterDetailPercent == 50, "Water Detail did not reach the renderer");
-    config.update_option_value("water_detail", 0.0);
+    const double strengths[9] = {10, 10, 10, 95, 50, 25, 0, 0, 0};
+    for (uint32_t course = 0; course < 9; ++course) {
+        const auto id = wr64::frontend::course_water_option("water_detail", course);
+        const auto& detail = std::get<recomp::config::ConfigOptionNumber>(config.get_option(id).variant);
+        require(detail.min == 0 && detail.max == 100 && detail.step == 5 && detail.percent &&
+            detail.default_value == strengths[course], "Water Detail default of a course changed");
+        config.update_option_value(id, 40.0);
+        for (uint32_t other = 0; other < 9; ++other)
+            require(RT64::getWr64RTSettings(other).waterDetailPercent == (other <= course ? 40 : 0),
+                "Water Detail did not reach exactly its own course");
+    }
+    require(RT64::getWr64RTSettings().waterDetailPercent == 40 && RT64::getWr64RTSettings(9).waterDetailPercent == 0,
+        "Startup needs the strongest course; unknown courses stay native");
+    for (uint32_t course = 0; course < 9; ++course) {
+        config.update_option_value(wr64::frontend::course_water_option("water_detail", course), 0.0);
+        config.update_option_value(wr64::frontend::course_water_option("water_effects", course), course != 2);
+        config.update_option_value(wr64::frontend::course_water_option("wave_roundness", course), 10.0 * course);
+    }
     require(RT64::getWr64RTSettings().waterDetailPercent == 0, "Water Detail did not return to the original");
+    require(!RT64::wr64WaterEffects.get(2) && RT64::wr64WaterEffects.get(3) && publishedRoundness[4] == 0.4f,
+        "Light and Foam or Roundness did not reach its own course");
+    config.update_option_value("water_course", uint32_t(4));
+    require(!hidden(config, "water_detail_drake_lake") && !hidden(config, "wave_roundness_drake_lake") &&
+        !hidden(config, "water_effects_drake_lake") && hidden(config, "water_detail_dolphin_park"),
+        "Only the selected course may show its settings");
+
+    // One value for all courses used to be saved.
+    nlohmann::json old{{"water_detail", 70.0}, {"wave_roundness", 37}, {"water_effects", false}};
+    require(wr64::frontend::migrate_course_water_profile(old) && old["water_detail_drake_lake"] == 70.0 &&
+        old["water_detail_glacier_coast"] == 70.0 && old["water_detail_marine_fortress"] == 95.0 &&
+        old["water_detail_port_blue"] == 25.0 && old["wave_roundness_sunny_beach"] == 37 &&
+        old["water_effects_port_blue"] == false, "Previous water choices were not carried over");
+    old["water_detail_drake_lake"] = 5.0;
+    require(!wr64::frontend::migrate_course_water_profile(old) && old["water_detail_drake_lake"] == 5.0,
+        "A choice made since must stay");
+    config.update_option_value("water_course", uint32_t(0));
+
     const auto directory = profileDirectory / "modern";
     config.set_config_directory(directory);
     require(loadReflectionProfile(config), "Fresh profile failed to load");
@@ -668,7 +704,7 @@ void raster_shadow_distance_contract() {
     const Json old{{"water_reflections","Rasterized"},{"rt_sky_reflections",true},
         {"sky_reflection_method","Rasterized"},{"shadow_method","Rasterized"},
         {"rt_reflection_distance",55},{"rt_shadow_samples",8},{"raster_sky_strength",175},
-        {"wave_roundness",37},{"unrelated",{{"nested","retain exactly"}}}};
+        {"wave_roundness_sunny_beach",37},{"unrelated",{{"nested","retain exactly"}}}};
     write_profile(directory, old);
     config.set_config_directory(directory);
     RT64::setWr64RasterShadowDistance(3u);
@@ -800,4 +836,8 @@ int main() {
         std::cerr << error.what() << '\n';
         return 1;
     }
+}
+
+namespace RT64 {
+    void setWr64WaterLaplacianStrength(uint32_t course, float strength) { publishedRoundness[course] = strength; }
 }

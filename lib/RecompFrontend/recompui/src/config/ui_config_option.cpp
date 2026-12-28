@@ -133,8 +133,9 @@ ConfigOptionEnum::ConfigOptionEnum(
     name_label->set_margin_bottom(4.0f);
 
     radio = context.create_element<Radio>(wrapper);
-    if (option_id == config::graphics::options::res_option) {
-        // Fixed HD choices need a second row in narrower settings panels.
+    const bool wrapped_choices = option_id == config::graphics::options::res_option || option_id == "water_course";
+    if (wrapped_choices) {
+        // Fixed HD choices and the course list need a second row in narrower settings panels.
         // Keep each choice whole, with the existing left/right navigation order.
         radio->set_width(100.0f, Unit::Percent);
         radio->set_flex_wrap(FlexWrap::Wrap);
@@ -159,7 +160,7 @@ ConfigOptionEnum::ConfigOptionEnum(
     auto &enum_opt = config->get_option_config<recomp::config::ConfigOptionEnum>(this->option_index);
     for (uint32_t i = 0; i < enum_opt.options.size(); i++) {
         radio->add_option(enum_opt.options[i].name);
-        if (option_id == config::graphics::options::res_option) {
+        if (wrapped_choices) {
             radio->get_option_element(i)->set_flex_shrink(0.0f);
         }
     }

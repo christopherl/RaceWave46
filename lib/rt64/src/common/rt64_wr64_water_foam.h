@@ -9,9 +9,11 @@
 #include <unordered_set>
 #include <vector>
 
+#include "rt64_wr64_course_water.h"
+
 namespace RT64 {
     // Sun glitter, glowing crests and lasting foam on top of Water Detail.
-    inline std::atomic_bool wr64WaterEffects{true};
+    inline Wr64PerCourse<bool> wr64WaterEffects{true};
 
     // Hull state copied from the game once per native frame. Purely visual:
     // nothing is ever written back.

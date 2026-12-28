@@ -975,11 +975,12 @@ namespace RT64 {
         const std::vector<uint32_t> &faceIndices = workload.drawData.faceIndices;
         uint32_t faceIndex = uint32_t(workload.drawRanges.faceIndices.first);
         uint32_t rawVertexIndex = uint32_t(workload.drawRanges.triPosFloats.first) / 4;
+        static Wr64SkyDetail wr64SkyDetail;
+        wr64SkyDetail.begin();
         for (uint32_t f = 0; f < workload.fbPairCount; f++) {
             auto &fbPair = workload.fbPairs[f];
             for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
                 auto &proj = fbPair.projections[p];
-                static Wr64SkyDetail wr64SkyDetail;
                 const float wr64Storm = proj.type == Projection::Type::Perspective ? wr64OceanStorm() : 0.0f;
                 // Clip depth of the camera itself; RasterVS moves spray with it.
                 float wr64CameraDepth = 0.0f;
@@ -1164,8 +1165,21 @@ namespace RT64 {
                     renderParams.flags = shaderDesc.flags;
 
                     workload.drawData.rdpParams.emplace_back(gameCall.callDesc.rdpParams);
-                    if (proj.type == Projection::Type::Perspective && wr64SkyDetailEnabled())
-                        wr64SkyDetail.mark(gameCall, workload.drawData, workload.drawData.rdpParams.back(), p);
+                    // Followed even while Sky Detail is off: the motion between
+                    // two native frames is corrected either way.
+                    gameCall.wr64SkyMotion.valid = false;
+                    if (proj.type == Projection::Type::Perspective) {
+                        wr64SkyDetail.mark(gameCall, workload.drawData, workload.drawData.rdpParams.back(), p, [&](size_t vertex, double &x, double &z) {
+                            const DrawData &draw = workload.drawData;
+                            if (proj.transformsIndex >= draw.viewTransforms.size() || vertex >= draw.worldIndices.size() ||
+                                draw.worldIndices[vertex] >= draw.worldTransforms.size() ||
+                                !wr64CloudCoverageIdentity(draw.worldTransforms[draw.worldIndices[vertex]])) return false;
+                            const hlslpp::float4x4 inverseView = hlslpp::inverse(draw.viewTransforms[proj.transformsIndex]);
+                            const hlslpp::float3 camera = inverseView[3].xyz;
+                            x = float(camera.x); z = float(camera.z);
+                            return true;
+                        });
+                    }
                     if (wr64Storm > 0.0f) {
                         // Heavy clouds: the sky darkens most, the course less.
                         const auto &d = gameCall.callDesc;
@@ -3054,18 +3068,19 @@ namespace RT64 {
     void State::advanceWorkload(Workload &workload, bool paused) {
         // Read game state on the producer thread; GPU workers must not inspect
         // mutable RDRAM to decide which course/camera a queued workload belongs to.
-        auto wr64Selected = getWr64RTSettings();
-        const float wr64RoundnessStrength = getWr64WaterLaplacianStrength();
-        wr64Selected.waterCurve = wr64RoundnessStrength > 0.0f;
         auto wr64Word = [&](uint32_t address) {
             uint32_t value = 0;
             std::memcpy(&value, RDRAM + (address & 0x7fffff), sizeof(value));
             return value;
         };
+        const uint32_t wr64Course = wr64Word(0x800D8170);
+        auto wr64Selected = getWr64RTSettings(wr64Course);
+        const float wr64RoundnessStrength = getWr64WaterLaplacianStrength(wr64Course);
+        wr64Selected.waterCurve = wr64RoundnessStrength > 0.0f;
         const bool wr64ReflectionSelected = (wr64Selected.reflections ||
             (wr64Selected.skyReflections && !wr64Selected.rasterSky)) &&
             wr64RTStartupGate.state() != Wr64RTStartupGate::State::Failed;
-        const uint32_t wr64Course = wr64Word(0x800D8170), wr64Players = wr64Word(0x800DAB28),
+        const uint32_t wr64Players = wr64Word(0x800DAB28),
             wr64Phase = wr64Word(0x801CE638), wr64Mode = wr64Word(0x800DAB24);
         const bool wr64LoadedEnhanced = wr64RTTwoPlayerAssetsReady(RDRAM, wr64Course);
         workload.wr64RtCourse = wr64Course;

@@ -2849,7 +2849,7 @@ namespace RT64 {
                         static_assert(sizeof(rt->params.celestialAlpha) == sizeof(snapshot.alphaWords));
                         std::memcpy(rt->params.celestialAlpha, snapshot.alphaWords.data(), sizeof(snapshot.alphaWords));
                     }
-                    if (detailScope && !wr64RTMenuScope && wr64WaterEffects.load(std::memory_order_relaxed) &&
+                    if (detailScope && !wr64RTMenuScope && wr64WaterEffects.get(p.curWorkload->wr64RtCourse) &&
                         rt->projection < drawData.projTransforms.size()) {
                         std::array<float, 16> effectView{}, effectProjection{};
                         hlslpp::store(effectView.data(), drawData.modViewTransforms[rt->projection]);

@@ -1307,7 +1307,7 @@ namespace RT64 {
                 // when Water Surface Distance itself is set to Original.
                 const bool wr64RoundnessFrameMatching = wr64SplitWaterRoundnessMatching(
                     workload.wr64SplitWaterRoundnessScope || workload.wr64FarWaterDistanceViewScope[0] ||
-                        workload.wr64FarWaterDistanceViewScope[1], getWr64WaterLaplacianStrength());
+                        workload.wr64FarWaterDistanceViewScope[1], getWr64WaterLaplacianStrength(workload.wr64RtCourse));
                 bool wr64FarWaterFrameMatching = workload.wr64FarWaterDistanceViewModes[0] ||
                     workload.wr64FarWaterDistanceViewModes[1];
                 bool wr64WaveFrameMatching = workload.wr64WaveDistanceSnapshot.valid && workload.wr64WaveDistanceSnapshot.mode;

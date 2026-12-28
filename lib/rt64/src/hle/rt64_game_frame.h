@@ -17,8 +17,9 @@ namespace RT64 {
     // Controls the Wave Race 64 water-height Laplacian smoothing pass.
     // Zero preserves the original water heights; one moves each decoded
     // height fully to the mean of its six grid neighbours.
-    void setWr64WaterLaplacianStrength(float strength);
-    float getWr64WaterLaplacianStrength();
+    // Every course has its own strength.
+    void setWr64WaterLaplacianStrength(uint32_t course, float strength);
+    float getWr64WaterLaplacianStrength(uint32_t course);
 
     struct GameIndices {
         struct FramebufferPair {

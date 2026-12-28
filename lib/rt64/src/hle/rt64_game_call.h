@@ -14,6 +14,7 @@
 #endif
 
 #include "rt64_draw_call.h"
+#include "common/rt64_wr64_sky_motion.h"
 
 namespace RT64 {
     struct GameCall {
@@ -29,6 +30,9 @@ namespace RT64 {
             std::array<uint32_t, 7> sources{};
             std::vector<std::array<float, 7>> weights;
         } wr64CloudCoverage;
+
+        // How the cloud layer moved since the previous native frame.
+        Wr64SkyMotion wr64SkyMotion;
 
         struct {
             // Only applies to raw triangle geometry from LLE triangle commands.
