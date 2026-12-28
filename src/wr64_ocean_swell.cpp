@@ -1,6 +1,7 @@
 #include "recomp.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -8,7 +9,8 @@
 #include <memory>
 #include <vector>
 
-#include "../lib/rt64/src/common/rt64_wr64_ocean_swell.h"
+#include "../lib/rt64/src/common/rt64_wr64_ocean_surf.h"
+#include "../lib/rt64/src/common/rt64_wr64_sea_floor.h"
 
 // Trial: a real ocean for Dolphin Park. The game keeps its water as one grid of
 // heights and vertical speeds, which it draws and floats everything on. Before
@@ -19,13 +21,13 @@ std::atomic_bool wr64OceanSwellEnabled{ false };
 
 namespace {
 constexpr uint32_t Mask = 0x007FFFFF, Grid = 0x00162420;
-constexpr double StepSeconds = 1.0 / 20.0; // The game simulates its water 20 times a second.
+constexpr float StepSeconds = 1.0f / 20.0f; // The game simulates its water 20 times a second.
 constexpr float RampSteps = 40.0f;
 
 struct Ocean {
-    std::unique_ptr<RT64::Wr64OceanSwell> swell;
+    std::unique_ptr<RT64::Wr64Ocean> sea;
     std::vector<int16_t> height, speed; // Exactly what the grid contains of it.
-    double seconds = 0.0;
+    std::array<uint32_t, 14> coast{}; // What the known coast was made from.
     float level = 0.0f;
     bool placed = false;
 };
@@ -40,6 +42,11 @@ int32_t word(const uint8_t *rdram, uint32_t address) {
 int16_t &half(uint8_t *rdram, uint32_t offset) {
     return *reinterpret_cast<int16_t *>(rdram + ((Grid + offset) ^ 2U));
 }
+float real(const uint8_t *rdram, uint32_t address) {
+    float value;
+    std::memcpy(&value, rdram + (address & Mask), sizeof(value));
+    return value;
+}
 bool wanted(const uint8_t *rdram) {
     return wr64OceanSwellEnabled.load(std::memory_order_relaxed) && word(rdram, 0x800D8170) == 0;
 }
@@ -48,6 +55,20 @@ int16_t added(int16_t &value, float amount) {
     value = int16_t(std::clamp(before + int32_t(std::lround(amount)), -32000, 32000));
     return int16_t(std::clamp(int32_t(value) - before, -32768, 32767));
 }
+// Reads the beaches from the course's collision mesh, once per course.
+void findCoast(const uint8_t *rdram) {
+    std::array<uint32_t, 14> now{};
+    now[0] = uint32_t(word(rdram, 0x80192458)); // Tide.
+    constexpr uint32_t header[] = { 0x801C3B44, 0x801C3B4C, 0x801C3B50, 0x801C3B58, 0x801C3B7C, 0x801C3B80, 0x801C3B84 };
+    for (size_t i = 0; i < 7; ++i) now[i + 1] = uint32_t(word(rdram, header[i]));
+    const RT64::Wr64SeaFloor floor(rdram);
+    if (!floor.valid()) return;
+    for (uint32_t i = 0; i < 6; ++i) now[i + 8] = uint32_t(word(rdram, now[7] + i * 64));
+    if (now == ocean.coast) return;
+    ocean.coast = now;
+    ocean.sea->coast([&](float x, float z) { return floor.height(x, z); }, float(int32_t(now[0])),
+        float(int32_t(now[1])) + float(now[2]) * 0.5f, float(int32_t(now[3])) + float(now[4]) * 0.5f);
+}
 int16_t less(int32_t value, int32_t amount) { return int16_t(std::clamp(value - amount, -32768, 32767)); }
 }
 
@@ -55,7 +76,9 @@ int16_t less(int32_t value, int32_t amount) { return int16_t(std::clamp(value - 
 extern "C" void wr64_ocean_swell_reset() {
     ocean.placed = false;
     ocean.level = 0.0f;
-    ocean.seconds = 0.0;
+    ocean.coast = {};
+    if (ocean.sea) ocean.sea->restart();
+    RT64::wr64PublishOceanFoam({});
     std::fill(ocean.height.begin(), ocean.height.end(), int16_t(0));
 }
 
@@ -73,15 +96,17 @@ extern "C" void wr64_ocean_swell_before_step(uint8_t *rdram) {
 extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     const bool on = wanted(rdram);
     if (!on && ocean.level <= 0.0f) return;
-    if (!ocean.swell) {
-        ocean.swell = std::make_unique<RT64::Wr64OceanSwell>();
-        ocean.height.resize(RT64::Wr64OceanSwell::Cells);
+    if (!ocean.sea) {
+        ocean.sea = std::make_unique<RT64::Wr64Ocean>();
+        ocean.height.resize(RT64::Wr64Ocean::Cells);
         ocean.speed.resize(RT64::Wr64OceanSwell::Cells);
     }
     if (view == 0) {
         ocean.level = std::clamp(ocean.level + (on ? 1.0f : -1.0f) / RampSteps, 0.0f, 1.0f);
-        ocean.seconds += StepSeconds;
-        const auto &sea = ocean.swell->update(ocean.seconds);
+        findCoast(rdram);
+        const auto &sea = ocean.sea->update(StepSeconds, real(rdram, 0x80192690 + 0x90), real(rdram, 0x80192690 + 0x98));
+        if (ocean.level > 0.0f) RT64::wr64PublishOceanFoam(ocean.sea->publishable());
+        else RT64::wr64PublishOceanFoam({});
         const float scale = 256.0f * ocean.level * ocean.level * (3.0f - 2.0f * ocean.level);
         for (uint32_t cell = 0; cell < RT64::Wr64OceanSwell::Cells; ++cell) {
             const float target = sea[cell] * scale;

@@ -3090,6 +3090,7 @@ namespace RT64 {
             workload.wr64WaterDetailSeconds = step.seconds;
             workload.wr64WaterDetailDelta = step.delta;
             workload.wr64Wake = wr64ReadWake(RDRAM, size_t(RDRAMSize) + 1, wr64Course);
+            if (wr64Course == 0) workload.wr64OceanFoam = wr64CurrentOceanFoam();
         }
         const auto wr64ReflectionDatum = workload.wr64RasterReflectionScope
             ? wr64ReadPlanarWaterDatum(RDRAM, size_t(RDRAMSize) + 1, wr64Course, wr64Players,

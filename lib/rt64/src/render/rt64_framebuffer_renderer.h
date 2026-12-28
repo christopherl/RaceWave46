@@ -140,7 +140,9 @@ namespace RT64 {
         Wr64WaterFoamMap wr64FoamMap;
         Wr64RippleMaps wr64RippleMaps;
         uint64_t wr64FoamWorkload = UINT64_MAX;
+        double wr64CapDrift = 0.0;
         struct Wr64RTParams {
+            static constexpr uint32_t CapWindow = 96; // Must match WR64_CAP_WINDOW.
             interop::float4 camera;
             uint32_t debugView = 0;
             float strength = 1.0f;
@@ -169,9 +171,12 @@ namespace RT64 {
             interop::float4 waterSunColor = {}; // Color, amount of the light and foam effects.
             interop::float4 foamMap = {}; // First cell x and z, cells per world unit, enabled.
             interop::float4 waterWind = {}; // Strength of ripples and of surf.
+            interop::float4 capMap = {}; // As foamMap, for the ocean's drifting foam.
+            interop::float4 capDrift = {}; // Wind direction, distance drifted, unused.
             std::array<uint8_t, Wr64WaterFoamMap::PackedBytes> foamCells = {};
+            std::array<uint8_t, CapWindow * CapWindow> capCells = {};
         };
-        static_assert(sizeof(Wr64RTParams) == 3824 + Wr64WaterFoamMap::PackedBytes, "WR64 reflection constants must match the water shader");
+        static_assert(sizeof(Wr64RTParams) == 3856 + Wr64WaterFoamMap::PackedBytes + Wr64RTParams::CapWindow * Wr64RTParams::CapWindow && sizeof(Wr64RTParams) <= 65536, "WR64 reflection constants must match the water shader");
 
         // One owner per native race view. GPU allocations and descriptor sets
         // survive together until the workload queue's existing completion fence.
@@ -179,6 +184,7 @@ namespace RT64 {
             uint32_t projection = UINT32_MAX;
             uint32_t nativeRaceView = 0;
             float foamForward[2] = {};
+            std::shared_ptr<const Wr64OceanFoam> capFoam;
             std::unique_ptr<FramebufferRendererDescriptorCommonSet> descriptor;
             bool prepared = false;
             bool scopeSeen = false;

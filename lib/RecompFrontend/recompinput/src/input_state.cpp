@@ -22,6 +22,9 @@ static struct {
     std::atomic_int32_t mouse_wheel_pos = 0;
     std::mutex controllers_mutex;
     std::vector<SDL_GameController*> detected_controllers{};
+    // While a DualSense is connected it alone drives player 1. Without one,
+    // every controller does. Filled together with detected_controllers.
+    std::vector<SDL_GameController*> single_player_controllers{};
     std::unordered_map<SDL_JoystickID, ControllerState> controller_states;
 
     std::array<float, 2> mouse_delta{};
@@ -51,6 +54,20 @@ void recompinput::poll_inputs() {
                 free_controllers.emplace_back(InputState.detected_controllers.size());
                 InputState.detected_controllers.push_back(controller);
             }
+        }
+
+        InputState.single_player_controllers.clear();
+        for (SDL_GameController* controller : InputState.detected_controllers) {
+            if (SDL_GameControllerGetType(controller) == SDL_CONTROLLER_TYPE_PS5 && SDL_GameControllerGetAttached(controller)) {
+                InputState.single_player_controllers.push_back(controller);
+            }
+        }
+        const bool dualsense = !InputState.single_player_controllers.empty();
+        if (!dualsense) InputState.single_player_controllers = InputState.detected_controllers;
+        static bool dualsense_active = false;
+        if (dualsense != dualsense_active) {
+            dualsense_active = dualsense;
+            std::fprintf(stderr, "[input] player 1 uses %s\n", dualsense ? "the DualSense" : "every connected controller");
         }
     }
 
@@ -145,7 +162,7 @@ void recompinput::update_rumble() {
         {
             std::lock_guard lock{ InputState.controllers_mutex };
             if (recompinput::players::is_single_player_mode()) {
-                for (const auto &controller : InputState.detected_controllers) {
+                for (const auto &controller : InputState.single_player_controllers) {
                     do_rumble(controller, rumble_strength, duration);
                 }
             }
@@ -166,7 +183,7 @@ bool controller_button_state(int controller_num, int32_t input_id) {
         {
             std::lock_guard lock{ InputState.controllers_mutex };
             if (recompinput::players::is_single_player_mode()) {
-                for (const auto &controller : InputState.detected_controllers) {
+                for (const auto &controller : InputState.single_player_controllers) {
                     ret |= SDL_GameControllerGetButton(controller, button);
                 }
             }
@@ -209,7 +226,7 @@ float controller_axis_state(int controller_num, int32_t input_id, bool allow_sup
 
             std::lock_guard lock{ InputState.controllers_mutex };
             if (recompinput::players::is_single_player_mode()) {
-                for (SDL_GameController *controller : InputState.detected_controllers) {
+                for (SDL_GameController *controller : InputState.single_player_controllers) {
                     float controller_state = gather_axis_state(controller);
                     if (fabsf(controller_state) > fabsf(ret)) {
                         ret = controller_state;

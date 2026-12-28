@@ -452,6 +452,7 @@ namespace RT64 {
             rt->params.waterSun = {};
             rt->params.waterSunColor = {};
             rt->params.foamMap = {};
+            rt->params.capMap = {};
             rt->rasterShadows = false;
             rt->rasterReflections = false;
             rt->reflectionCaptureRecorded = false;
@@ -2602,8 +2603,18 @@ namespace RT64 {
                 if (detailScope && rtIndex == 0 && wr64FoamWorkload != p.curWorkload->workloadId) {
                     // Interpolated presentations repeat a workload.
                     wr64FoamWorkload = p.curWorkload->workloadId;
+                    if (p.curWorkload->wr64OceanFoam) wr64CapDrift += double(p.curWorkload->wr64WaterDetailDelta) * p.curWorkload->wr64OceanFoam->drift;
                     wr64FoamMap.advance(p.curWorkload->wr64Wake, p.curWorkload->wr64WaterDetailDelta,
                         p.curWorkload->wr64RasterReflectionPlaneValid, p.curWorkload->wr64RasterReflectionPlaneY);
+                }
+                rt->capFoam = detailScope ? p.curWorkload->wr64OceanFoam : nullptr;
+                if (rt->capFoam) {
+                    // The step from the last game frame to this presentation.
+                    float late = p.wr64WaterDetailSeconds - p.curWorkload->wr64WaterDetailSeconds;
+                    if (late > Wr64WaterDetailPeriod * 0.5f) late -= Wr64WaterDetailPeriod;
+                    if (late < -Wr64WaterDetailPeriod * 0.5f) late += Wr64WaterDetailPeriod;
+                    rt->params.capDrift = { rt->capFoam->wind[0], rt->capFoam->wind[1],
+                        float(wr64CapDrift + double(late) * rt->capFoam->drift), 0.0f };
                 }
                 // Use the existing water blend multiplier only for raster sky.
                 // Queued RT workloads keep their original strength even when
@@ -5579,6 +5590,16 @@ namespace RT64 {
                     const auto cell = wr64FoamMap.pack(rt->params.foamCells.data(), float(rt->params.camera.x),
                         float(rt->params.camera.z), rt->foamForward[0], rt->foamForward[1]);
                     rt->params.foamMap = { float(cell[0]), float(cell[1]), 1.0f / Wr64WaterFoamMap::CellSize, 1.0f };
+                }
+                if (rt->prepared && float(rt->params.waterSunColor.w) > 0.0f && rt->capFoam) {
+                    const Wr64OceanFoam &ocean = *rt->capFoam;
+                    constexpr int Window = int(Wr64RTParams::CapWindow);
+                    const float ahead = float(Window) * 64.0f * 0.36f;
+                    const int ox = int(std::floor((float(rt->params.camera.x) + rt->foamForward[0] * ahead) / 64.0f)) - Window / 2;
+                    const int oz = int(std::floor((float(rt->params.camera.z) + rt->foamForward[1] * ahead) / 64.0f)) - Window / 2;
+                    for (int z = 0; z < Window; ++z) for (int x = 0; x < Window; ++x)
+                        rt->params.capCells[size_t(z) * Window + x] = uint8_t(ocean.at((float(ox + x) + 0.5f) * 64.0f, (float(oz + z) + 0.5f) * 64.0f));
+                    rt->params.capMap = { float(ox), float(oz), 1.0f / 64.0f, 1.0f };
                 }
                 if (rt->prepared) {
                     void *bytes = rt->paramsBuffer->map();

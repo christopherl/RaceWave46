@@ -700,7 +700,7 @@ void configure() {
                 RT64::wr64WaterEffects.store(std::get<bool>(value), std::memory_order_relaxed);
             });
         enhancementsConfig.add_bool_option("dolphin_ocean", "Dolphin Park Ocean (Trial)",
-            "Replaces the waves of Dolphin Park with a simulated ocean of thousands of overlapping waves. Unlike the other water choices this is not only visual: jet skis, wakes and everything else afloat react to the new waves. Other courses are never changed.\n\nApplies immediately.", false);
+            "Replaces the waves of Dolphin Park with a simulated ocean: thousands of overlapping waves, surf breaking on the beaches, whitecaps drifting with the wind and now and then a group of higher waves. Unlike the other water choices this is not only visual: jet skis, wakes and everything else afloat react to the new waves. Other courses are never changed.\n\nApplies immediately.", false);
         enhancementsConfig.add_option_change_callback("dolphin_ocean",
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {

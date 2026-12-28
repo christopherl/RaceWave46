@@ -4,6 +4,7 @@
 
 #include "../../../../include/wr64_diagnostic_policy.h"
 
+#include "common/rt64_wr64_sparse_assignment.h"
 #include "common/rt64_math.h"
 #include "common/rt64_wr64_sky_census.h"
 #include "common/rt64_wr64_sky_bracket.h"
@@ -1110,26 +1111,12 @@ namespace RT64 {
                                           const std::vector<Wr64SprayPrimitive> &prevPrimitives,
                                           std::vector<int32_t> &curToPrev) {
         constexpr double MaximumDistanceSquared = 200.0 * 200.0;
-        constexpr double UnmatchedCost = 1000000000.0;
-        constexpr double ForbiddenCost = 1000000000000.0;
+        constexpr double ForbiddenCost = -1.0;
 
         const uint32_t curCount = uint32_t(curPrimitives.size());
         const uint32_t prevCount = uint32_t(prevPrimitives.size());
-        const uint32_t assignmentSize = curCount + prevCount;
-        curToPrev.assign(curCount, -1);
-        if (assignmentSize == 0) {
-            return;
-        }
 
         auto assignmentCost = [&](uint32_t row, uint32_t column) -> double {
-            if (row >= curCount) {
-                return 0.0;
-            }
-
-            if (column >= prevCount) {
-                return UnmatchedCost;
-            }
-
             const Wr64SprayPrimitive &curPrimitive = curPrimitives[row];
             const Wr64SprayPrimitive &prevPrimitive = prevPrimitives[column];
             if (curPrimitive.circular != prevPrimitive.circular) {
@@ -1153,72 +1140,9 @@ namespace RT64 {
             return (distanceSquared <= MaximumDistanceSquared) ? distanceSquared : ForbiddenCost;
         };
 
-        // Solve the complete frame's one-to-one assignment at once. Dummy rows and
-        // columns permit births/deaths while the large unmatched cost preserves every
-        // eligible correspondence before minimizing its total world-space distance.
-        std::vector<double> rowPotential(assignmentSize + 1, 0.0);
-        std::vector<double> columnPotential(assignmentSize + 1, 0.0);
-        std::vector<uint32_t> columnRow(assignmentSize + 1, 0);
-        std::vector<uint32_t> previousColumn(assignmentSize + 1, 0);
-        for (uint32_t row = 1; row <= assignmentSize; row++) {
-            columnRow[0] = row;
-            uint32_t column0 = 0;
-            std::vector<double> minimumValue(assignmentSize + 1, std::numeric_limits<double>::infinity());
-            std::vector<bool> used(assignmentSize + 1, false);
-            do {
-                used[column0] = true;
-                const uint32_t row0 = columnRow[column0];
-                double delta = std::numeric_limits<double>::infinity();
-                uint32_t column1 = 0;
-                for (uint32_t column = 1; column <= assignmentSize; column++) {
-                    if (used[column]) {
-                        continue;
-                    }
-
-                    const double reducedCost = assignmentCost(row0 - 1, column - 1) - rowPotential[row0] - columnPotential[column];
-                    if (reducedCost < minimumValue[column]) {
-                        minimumValue[column] = reducedCost;
-                        previousColumn[column] = column0;
-                    }
-
-                    if (minimumValue[column] < delta) {
-                        delta = minimumValue[column];
-                        column1 = column;
-                    }
-                }
-
-                for (uint32_t column = 0; column <= assignmentSize; column++) {
-                    if (used[column]) {
-                        rowPotential[columnRow[column]] += delta;
-                        columnPotential[column] -= delta;
-                    }
-                    else {
-                        minimumValue[column] -= delta;
-                    }
-                }
-
-                column0 = column1;
-            } while (columnRow[column0] != 0);
-
-            do {
-                const uint32_t column1 = previousColumn[column0];
-                columnRow[column0] = columnRow[column1];
-                column0 = column1;
-            } while (column0 != 0);
-        }
-
-        for (uint32_t column = 1; column <= assignmentSize; column++) {
-            const uint32_t row = columnRow[column];
-            if ((row == 0) || (row > curCount) || (column > prevCount)) {
-                continue;
-            }
-
-            const uint32_t curIndex = row - 1;
-            const uint32_t prevIndex = column - 1;
-            if (assignmentCost(curIndex, prevIndex) < UnmatchedCost) {
-                curToPrev[curIndex] = int32_t(prevIndex);
-            }
-        }
+        // Solve the complete frame's one-to-one assignment at once: every eligible
+        // correspondence is kept before minimizing the total world-space distance.
+        wr64SparseAssignment(curCount, prevCount, assignmentCost, curToPrev);
     }
 
     static bool interpolateWr64SprayProjection(Workload &curWorkload, const Projection &curProjection,

@@ -37,6 +37,43 @@ float2 wr64FoamSample(float2 p) {
     return value * saturate(min(rim.x, rim.y) / 12.0f);
 }
 
+float wr64CapCell(int2 cell) {
+    const uint index = uint(cell.y) * WR64_CAP_WINDOW + uint(cell.x);
+    return float((wr64CapCells[index >> 4][(index >> 2) & 3] >> ((index & 3) * 8)) & 0xFF) / 255.0f;
+}
+
+// Whitecaps and surf of the simulated ocean: solid while fresh, then torn
+// into streaks that lie along the wind and travel with it.
+float wr64OceanFoam(float2 p, float2 slope, float footprint) {
+    const float2 wind = wr64CapDrift.xy;
+    const float2 q = float2(dot(p, wind) - wr64CapDrift.z, dot(p, float2(-wind.y, wind.x)));
+    // Bend the cells' straight edges out of sight.
+    const float2 bend = wr64FoamNoise2(q * 0.017f) - 0.5f;
+    const float2 local = (p + bend * 90.0f + slope * 30.0f) * wr64CapMap.z - 0.5f - wr64CapMap.xy;
+    if (any(local < 0) || any(local >= float(WR64_CAP_WINDOW - 1))) return 0;
+    const int2 cell = int2(local);
+    float2 f = local - float2(cell);
+    f = f * f * (3.0f - 2.0f * f);
+    float cover = lerp(lerp(wr64CapCell(cell), wr64CapCell(cell + int2(1, 0)), f.x),
+        lerp(wr64CapCell(cell + int2(0, 1)), wr64CapCell(cell + int2(1, 1)), f.x), f.y);
+    const float2 rim = min(local, float(WR64_CAP_WINDOW - 1) - local);
+    cover *= saturate(min(rim.x, rim.y) / 8.0f);
+    if (cover < 0.03f) return 0;
+    // Broad windrows carry on where the fine lace is too small to see.
+    const float broadFade = saturate(1.8f - footprint * 0.045f);
+    const float2 broad = abs(wr64FoamNoise2(q * float2(0.0045f, 0.021f) + 9.0f) * 2.0f - 1.0f);
+    const float rows = lerp(0.5f, 1.0f - broad.x * 0.7f - broad.y * 0.3f, broadFade);
+    cover *= 0.62f + 0.55f * rows;
+    float lace = rows * 0.8f + 0.1f;
+    const float detailFade = saturate(1.6f - footprint * 0.16f);
+    [branch] if (detailFade > 0.0f) {
+        const float2 streak = abs(wr64FoamNoise2(q * float2(0.016f, 0.052f) + 5.0f) * 2.0f - 1.0f);
+        const float2 fine = abs(wr64FoamNoise2(q * float2(0.075f, 0.17f) + slope * 2.0f) * 2.0f - 1.0f);
+        lace = lerp(lace, 1.0f - (streak.x * 0.44f + fine.x * 0.34f + fine.y * 0.22f), detailFade);
+    }
+    return smoothstep(0.98f - cover * 0.9f, 1.28f - cover * 0.8f, lace) * saturate(cover * 2.2f);
+}
+
 void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfaceNormal,
     inout float4 color, inout float4 alpha) {
     const float amount = wr64WaterSunColor.w * saturate(detail.strength * 2.0f);
@@ -74,6 +111,8 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
             foam = smoothstep(0.95f - cover, 1.3f - cover * 0.8f, lace) * saturate(cover * 2.0f) * amount;
         }
     }
+
+    [branch] if (wr64CapMap.w > 0.0f) foam = max(foam, wr64OceanFoam(p, detail.slope, detail.footprint) * amount);
 
     const float3 sun = wr64WaterSun.xyz;
     if (wr64WaterSun.w > 0.0f) {
@@ -113,8 +152,10 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
     }
     if (foam > 0.0f) {
         // Foam takes the light of the water around it, so dusk stays dusky.
-        const float3 tint = lerp(color.rgb * 1.5f, (light * 1.35f + 0.16f).xxx, 0.8f);
-        color.rgb = lerp(color.rgb, max(color.rgb, saturate(tint)), foam * 0.9f);
+        // Its bubbles hide the water's own blue.
+        const float3 tint = lerp(color.rgb * 1.3f, (light * 1.3f + 0.2f).xxx, 0.88f);
+        // The reflected sky still goes on top and turns plain white lilac.
+        color.rgb = lerp(color.rgb, saturate(tint) * float3(1.0f, 0.99f, 0.93f), foam * 0.92f);
         alpha.a = lerp(alpha.a, 1.0f, foam * 0.85f);
     }
     color.rgb = saturate(color.rgb);

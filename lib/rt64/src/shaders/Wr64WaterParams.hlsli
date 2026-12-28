@@ -16,6 +16,7 @@
 #endif
 
 #define WR64_FOAM_WINDOW 224
+#define WR64_CAP_WINDOW 96
 
 cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64Camera;
@@ -45,7 +46,10 @@ cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64WaterSunColor; // Color; amount of the light and foam effects in w.
     float4 wr64FoamMap; // First cell x and z, cells per world unit, enabled.
     float4 wr64WaterWind; // Strength of the ripples and of the surf for this course.
+    float4 wr64CapMap; // The same for the foam of the simulated ocean.
+    float4 wr64CapDrift; // Wind direction, distance drifted.
     uint4 wr64FoamCells[WR64_FOAM_WINDOW * WR64_FOAM_WINDOW / 16]; // One byte per cell.
+    uint4 wr64CapCells[WR64_CAP_WINDOW * WR64_CAP_WINDOW / 16];
 };
 
 float wr64ReflectionMaxDistance() {

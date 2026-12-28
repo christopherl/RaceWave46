@@ -1,5 +1,6 @@
 #include <hlsl++.h>
 #include "shared/rt64_hlsl.h"
+#include "common/rt64_wr64_sparse_assignment.h"
 #include <algorithm>
 #include <atomic>
 #include <cfloat>

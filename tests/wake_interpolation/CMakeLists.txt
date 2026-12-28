@@ -17,3 +17,7 @@ target_include_directories(wr64_wake_interpolation_test PRIVATE "${CMAKE_CURRENT
     "${WR64_ROOT}/lib/rt64/src"
     "${WR64_ROOT}/lib/rt64/src/contrib/hlslpp/include")
 add_test(NAME native_wake_producer_ownership COMMAND wr64_wake_interpolation_test)
+add_executable(wr64_sparse_assignment_test sparse_assignment_test.cpp)
+target_compile_features(wr64_sparse_assignment_test PRIVATE cxx_std_17)
+target_include_directories(wr64_sparse_assignment_test PRIVATE "${WR64_ROOT}/lib/rt64/src")
+add_test(NAME sparse_assignment COMMAND wr64_sparse_assignment_test)
