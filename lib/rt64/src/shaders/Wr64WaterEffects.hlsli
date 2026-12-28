@@ -107,10 +107,13 @@ float wr64StormClear(float4 position, float range) {
     return 0.86f * exp(-range * wr64DepthBehind(position, behind) / 90.0f);
 }
 
+#include "Wr64WaterMood.hlsli"
+
 void wr64WaterEffects(float4 position, Wr64WaterDetail detail, float3 worldPosition, float3 surfaceNormal,
     inout float4 color, inout float4 alpha) {
     const float amount = wr64WaterSunColor.w * saturate(detail.strength * 2.0f);
-    if (!(amount > 0.0f) || !all(isfinite(color.rgb)) || !all(isfinite(surfaceNormal))) return;
+    const int mood = int(wr64WaterWind.z + 0.5f);
+    if (!(amount > 0.0f || mood > 0) || !all(isfinite(color.rgb)) || !all(isfinite(surfaceNormal))) return;
     const float square = dot(surfaceNormal, surfaceNormal);
     const float3 delta = wr64Camera.xyz - worldPosition;
     const float range = length(delta);
@@ -122,6 +125,8 @@ void wr64WaterEffects(float4 position, Wr64WaterDetail detail, float3 worldPosit
     const float seconds = wr64WaterDetailOptions.y;
     const float turn = 6.2831853f;
     const float light = dot(color.rgb, float3(0.299f, 0.587f, 0.114f));
+    [branch] if (mood > 0) wr64WaterMood(mood, detail, p, n, v, range, light, color, alpha);
+    if (!(amount > 0.0f)) return;
     float foam = 0.0f, foamLight = light;
     const float storm = wr64CapMap.w > 0.0f ? saturate(wr64CapDrift.w) : 0.0f;
     [branch] if (storm > 0.0f) {

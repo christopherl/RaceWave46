@@ -9,8 +9,10 @@ namespace RT64 {
         float lightRows[4][4]{};
         float options[4]{}; // inverse map size, normalized depth bias, water/solid strength
         float light[4]{};   // world direction toward the light, enabled
+        float sun[4]{};     // tint of lit scenery, strength
+        float shade[4]{};   // tint of scenery out of the sun
     };
-    static_assert(sizeof(Wr64RasterShadowParams) == 96);
+    static_assert(sizeof(Wr64RasterShadowParams) == 128);
 
     enum class Wr64RasterShadowWaterMode { Native, RasterSky, RTObjects, RTSky, RTObjectsRasterSky, RTSkyOnly };
     class Wr64RasterShadowPipelineCache;

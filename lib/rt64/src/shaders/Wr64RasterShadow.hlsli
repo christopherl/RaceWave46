@@ -6,6 +6,8 @@ cbuffer Wr64RasterShadowParams : register(b73, space0) {
     float4 wr64ShadowMapRows[4];
     float4 wr64ShadowMapOptions; // inverse size, normalized bias, water/solid strength
     float4 wr64ShadowMapLight;   // direction toward light, enabled
+    float4 wr64CourseSun;        // tint of lit scenery, strength
+    float4 wr64CourseShade;      // tint of scenery out of the sun
 };
 #ifndef WR64_SHADOW_CAPTURE
 Texture2D<float> wr64ShadowMap : register(t74, space0);

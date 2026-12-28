@@ -304,8 +304,8 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
     std::vector<recomp::config::ConfigOptionEnumOption> courses;
     for (uint32_t course = 0; course < CourseWaters.size(); ++course)
         courses.emplace_back(course, CourseWaters[course].key, CourseWaters[course].name);
-    enhancementsConfig.add_enum_option(WaterCourseOptionId, "Water Settings For",
-        "Every course has its own water. Choose a course here to see and change its Water Detail, Wave Roundness and Water Light and Foam below. The choice only selects which settings are shown.",
+    enhancementsConfig.add_enum_option(WaterCourseOptionId, "Course Settings For",
+        "Every course has its own water, light and sky. Choose a course here to see and change its settings below. The choice only selects which settings are shown.",
         courses, 0u);
     enhancementsConfig.add_option_change_callback(WaterCourseOptionId,
         [&enhancementsConfig](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
@@ -340,6 +340,36 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
             [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::wr64WaterEffects.set(course, std::get<bool>(value));
+            });
+        const auto percent = [&](const char* property, const char* name, const std::string& description,
+            double highest, double standard, void (*apply)(uint32_t, double)) {
+            const std::string id = course_water_option(property, course);
+            enhancementsConfig.add_number_option(id, name + suffix, description, 0.0, highest, 5.0, 0, true, standard);
+            enhancementsConfig.add_option_change_callback(id,
+                [course, apply](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                    recomp::config::OptionChangeContext) { apply(course, std::get<double>(value)); });
+        };
+        if (CourseWaters[course].mood)
+            percent("water_mood", "Water Mood", std::string("Gives this course water of its own: ") + CourseWaters[course].mood +
+                ". 0% keeps the usual water. Raises Water Detail to at least 25%. Purely visual; waves and handling stay the same.\n\nRequires Direct3D 12. Applies immediately.",
+                100.0, 0.0, RT64::setWr64WaterMood);
+        percent("sky_reflection", "Sky Reflection Strength",
+            "How strongly the water of this course mirrors the sky. 100% is the usual strength. Requires Sky Reflections. Applies immediately.",
+            200.0, 100.0, RT64::setWr64SkyMirror);
+        percent("course_light", "Course Light",
+            "Lights the scenery of this course with its own sun: warmer where it faces the light, cooler in the shade. 0% keeps the painted scenery. Riders and craft keep the game's light.\n\nRequires Direct3D 12 and Rasterized Shadows. Applies immediately.",
+            100.0, 0.0, RT64::setWr64CourseLight);
+        percent("shadow_strength", "Shadow Strength",
+            "How dark the added shadows are on this course. 100% is the usual strength. Requires Rasterized or Ray Traced Shadows. Applies immediately.",
+            100.0, 100.0, RT64::setWr64ShadowStrength);
+        const std::string sky = course_water_option("sky_detail", course);
+        enhancementsConfig.add_enum_option(sky, "Sky Detail" + suffix,
+            "Enhanced replaces the repeating cloud texture of this course with computed clouds that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. Applies immediately.",
+            {{0u, "Original"}, {1u, "Enhanced"}}, 1u);
+        enhancementsConfig.add_option_change_callback(sky,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::setWr64SkyDetail(course, std::get<uint32_t>(value) == 1U);
             });
     }
 }
@@ -795,14 +825,6 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::setWr64Lens(std::get<uint32_t>(value) == 1U);
-            });
-        enhancementsConfig.add_enum_option("sky_detail", "Sky Detail",
-            "Enhanced replaces the repeating cloud texture of every course with computed clouds that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. Applies immediately.",
-            {{0u, "Original"}, {1u, "Enhanced"}}, 1u);
-        enhancementsConfig.add_option_change_callback("sky_detail",
-            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
-                recomp::config::OptionChangeContext) {
-                RT64::setWr64SkyDetail(std::get<uint32_t>(value) == 1U);
             });
         enhancementsConfig.add_enum_option("cloud_coverage", "Cloud coverage",
             "Extended draws clouds beyond their original boundary. Applies immediately where clouds are present. In two-player races, Enhanced visual detail restores the cloud layers this setting extends.",

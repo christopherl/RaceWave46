@@ -89,7 +89,7 @@ output.write_text("\n".join([
     '#include "common/rt64_wr64_rt_settings.h"',
     '#include "wr64_enhancement_controls.hpp"',
     '#include <chrono>', '#include <fstream>', '#include <mutex>',
-    '#include "common/rt64_wr64_water_foam.h"', '#include <algorithm>', '#include <vector>',
+    '#include "common/rt64_wr64_water_foam.h"', '#include "common/rt64_wr64_sky_detail_settings.h"', '#include <algorithm>', '#include <vector>',
     'using namespace wr64::frontend;',
     'namespace RT64 { void setWr64WaterLaplacianStrength(uint32_t course, float strength); }',
     'wr64::frontend::EnhancementAvailability enhancement_controls_available{true, true};',

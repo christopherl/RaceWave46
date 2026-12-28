@@ -46,6 +46,18 @@ namespace RT64 {
 
         // The packed word above is full, and every course has its own strength.
         inline Wr64PerCourse<uint32_t> waterDetail{0u};
+        // The look of its own a course's water can take on.
+        inline Wr64PerCourse<uint32_t> waterMood{0u};
+        // Sunlight on the scenery, and shares of the shadows and the mirrored sky.
+        inline Wr64PerCourse<uint32_t> courseLight{0u}, shadowStrength{100u}, skyMirror{100u};
+        // A mood lives on the ripples, so it brings along at least this much.
+        inline constexpr uint32_t WaterMoodDetail = 25u;
+        inline uint32_t courseWaterDetail(uint32_t course) {
+            return std::max(waterDetail.get(course), waterMood.get(course) ? WaterMoodDetail : 0u);
+        }
+        inline uint32_t highestWaterDetail() {
+            return std::max(waterDetail.highest(), waterMood.highest() ? WaterMoodDetail : 0u);
+        }
 
         inline void setField(uint32_t mask, uint32_t selected) {
             uint32_t previous = value.load(std::memory_order_relaxed);
@@ -117,6 +129,38 @@ namespace RT64 {
             ? Wr64RTSettingsDetail::quantize(percent, 0u, 100u, 5u) : 0u);
     }
 
+    inline uint32_t wr64CoursePercent(double percent, uint32_t highest, uint32_t otherwise) {
+        return std::isfinite(percent) ? Wr64RTSettingsDetail::quantize(percent, 0u, highest, 5u) : otherwise;
+    }
+    inline void setWr64WaterMood(uint32_t course, double percent) {
+        Wr64RTSettingsDetail::waterMood.set(course, wr64CoursePercent(percent, 100u, 0u));
+    }
+    inline void setWr64CourseLight(uint32_t course, double percent) {
+        Wr64RTSettingsDetail::courseLight.set(course, wr64CoursePercent(percent, 100u, 0u));
+    }
+    inline void setWr64ShadowStrength(uint32_t course, double percent) {
+        Wr64RTSettingsDetail::shadowStrength.set(course, wr64CoursePercent(percent, 100u, 100u));
+    }
+    inline void setWr64SkyMirror(uint32_t course, double percent) {
+        Wr64RTSettingsDetail::skyMirror.set(course, wr64CoursePercent(percent, 200u, 100u));
+    }
+    inline float wr64WaterMoodStrength(uint32_t course) { return float(Wr64RTSettingsDetail::waterMood.get(course)) / 100.0f; }
+    inline float wr64CourseLightStrength(uint32_t course) {
+        return course < Wr64CourseCount ? float(Wr64RTSettingsDetail::courseLight.get(course)) / 100.0f : 0.0f;
+    }
+    inline float wr64ShadowStrength(uint32_t course) {
+        return course < Wr64CourseCount ? float(Wr64RTSettingsDetail::shadowStrength.get(course)) / 100.0f : 1.0f;
+    }
+    inline float wr64SkyMirror(uint32_t course) {
+        return course < Wr64CourseCount ? float(Wr64RTSettingsDetail::skyMirror.get(course)) / 100.0f : 1.0f;
+    }
+
+    // Number of the look for the shader, zero for the course's usual water.
+    // Marine Fortress has its storm instead.
+    inline uint32_t wr64WaterMoodIndex(uint32_t course) {
+        return course < Wr64CourseCount && course != 3u && Wr64RTSettingsDetail::waterMood.get(course) > 0u ? course + 1u : 0u;
+    }
+
     // Without a course, Water Detail reports the strongest of all courses:
     // startup prepares the shaders before any course is known.
     inline constexpr uint32_t Wr64AnyCourse = UINT32_MAX;
@@ -133,8 +177,8 @@ namespace RT64 {
             (selected & Wr64RTSettingsDetail::RasterShadows) != 0,
             (selected & Wr64RTSettingsDetail::RasterReflections) != 0,
             (selected & Wr64RTSettingsDetail::RasterShadowDistanceMask) >> Wr64RTSettingsDetail::RasterShadowDistanceShift,
-            course == Wr64AnyCourse ? Wr64RTSettingsDetail::waterDetail.highest()
-                : course < Wr64CourseCount ? Wr64RTSettingsDetail::waterDetail.get(course) : 0u };
+            course == Wr64AnyCourse ? Wr64RTSettingsDetail::highestWaterDetail()
+                : course < Wr64CourseCount ? Wr64RTSettingsDetail::courseWaterDetail(course) : 0u };
     }
 
     // Parked AO/blur prototypes remain available to isolated development

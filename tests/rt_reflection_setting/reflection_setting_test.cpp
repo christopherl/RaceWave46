@@ -1,3 +1,4 @@
+#include "common/rt64_wr64_sky_detail_settings.h"
 #include "common/rt64_wr64_water_foam.h"
 #include "librecomp/config.hpp"
 #include "librecomp/game.hpp"
@@ -268,6 +269,27 @@ void schema_and_combinations() {
         "Only the selected course may show its settings");
 
     // One value for all courses used to be saved.
+    // A water mood brings along the ripples it needs, only on its own course.
+    require(hidden(config, "water_mood_sunny_beach") && !hidden(config, "water_mood_drake_lake"),
+        "Water moods do not follow the selected course");
+    const auto detailBefore = RT64::getWr64RTSettings(8).waterDetailPercent, otherBefore = RT64::getWr64RTSettings(7).waterDetailPercent;
+    config.update_option_value("water_mood_glacier_coast", 60.0);
+    require(RT64::wr64WaterMoodIndex(8) == 9 && RT64::wr64WaterMoodIndex(7) == 0 && RT64::wr64WaterMoodIndex(UINT32_MAX) == 0 &&
+        RT64::getWr64RTSettings(8).waterDetailPercent == std::max(detailBefore, 25u) &&
+        RT64::getWr64RTSettings(7).waterDetailPercent == otherBefore, "Water mood reached the wrong course");
+    RT64::setWr64WaterMood(3, 100.0);
+    require(RT64::wr64WaterMoodIndex(3) == 0, "Marine Fortress keeps its storm");
+    RT64::setWr64WaterMood(3, 0.0);
+    config.update_option_value("course_light_sunset_bay", 80.0);
+    config.update_option_value("shadow_strength_sunset_bay", 40.0);
+    config.update_option_value("sky_reflection_sunset_bay", 150.0);
+    config.update_option_value("sky_detail_sunset_bay", uint32_t(0));
+    require(RT64::wr64CourseLightStrength(2) == 0.8f && RT64::wr64CourseLightStrength(1) == 0.0f &&
+        RT64::wr64ShadowStrength(2) == 0.4f && RT64::wr64ShadowStrength(1) == 1.0f &&
+        RT64::wr64SkyMirror(2) == 1.5f && RT64::wr64SkyMirror(UINT32_MAX) == 1.0f &&
+        !RT64::wr64SkyDetailEnabled(2) && RT64::wr64SkyDetailEnabled(1), "Light or sky reached the wrong course");
+    config.update_option_value("water_mood_glacier_coast", 0.0);
+    require(RT64::getWr64RTSettings(8).waterDetailPercent == detailBefore, "Water mood outlived its switch");
     nlohmann::json old{{"water_detail", 70.0}, {"wave_roundness", 37}, {"water_effects", false}};
     require(wr64::frontend::migrate_course_water_profile(old) && old["water_detail_drake_lake"] == 70.0 &&
         old["water_detail_glacier_coast"] == 70.0 && old["water_detail_marine_fortress"] == 95.0 &&

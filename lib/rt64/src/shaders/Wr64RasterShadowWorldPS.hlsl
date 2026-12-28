@@ -97,4 +97,16 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     if (transmission < 1) {
         pixelColor.rgb = transmission * pixelColor.rgb + (1 - transmission) * fogContribution;
     }
+    [branch] if (wr64CourseSun.w > 0.0f) {
+        // The scenery is painted, not lit. Add what the course's sun would do:
+        // warm light on faces turned to it, cooler sky light on the others.
+        // The visible side counts; soft steps keep the coarse faces together.
+        const float3 seen = dot(normal, wr64Camera.xyz - worldPosition) < 0.0f ? -normal : normal;
+        const float turned = smoothstep(-0.55f, 0.95f, dot(seen, wr64ShadowMapLight.xyz));
+        const float lit = turned * (1.0f - 0.8f * saturate(shadowCoverage));
+        const float open = 0.94f + 0.06f * seen.y;
+        const float3 tint = lerp(wr64CourseShade.rgb, wr64CourseSun.rgb, lit) * open;
+        const float3 surface = max(pixelColor.rgb - fogContribution, 0.0f);
+        pixelColor.rgb = saturate(fogContribution + surface * lerp(1.0f, tint, wr64CourseSun.w));
+    }
 }

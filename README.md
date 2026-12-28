@@ -49,8 +49,10 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 
 | Feature | Details |
 | --- | --- |
-| **Water Settings per Course** | Water Detail, Wave Roundness and Water Light and Foam are saved separately for every course. Water Settings For selects the course whose settings are shown. |
+| **Course Settings** | Water Mood, Water Detail, Wave Roundness, Water Light and Foam, Sky Reflection Strength, Course Light, Shadow Strength and Sky Detail are saved separately for every course. Course Settings For selects the course whose settings are shown. |
+| **Course Light** | Lights the painted scenery with each course's own sun, warmer toward the light and cooler in the shade. Off by default; requires Rasterized Shadows. |
 | **Water Detail** | Fine ripples, livelier glints and light foam in each course's own water colors. Defaults: Dolphin Park, Sunny Beach and Sunset Bay 10%, Port Blue 25%, Drake Lake 50%, Marine Fortress 95%, the other courses 0%. Wave shape and handling stay the same. |
+| **Water Mood** | A look of its own for the water of every course except Marine Fortress, which has its storm: lagoon, crystal shallows, golden dusk, misty lake, oily harbor, neon night, reef and glacier melt. Off by default; purely visual. |
 | **Dolphin Park Ocean (Trial)** | Replaces the waves of Dolphin Park with a simulated ocean with surf, drifting whitecaps and occasional high waves. Jet skis and wakes react to it. Off by default; other courses never change. |
 | **Marine Fortress Storm (Trial)** | Adds high, steep storm waves on top of the course's own, with almost black water, glowing crests, torn foam and a darker sky. Nearer waves hide those behind them. Jet skis react to it. Off by default; other courses never change. |
 | **Sky Detail** | Enhanced replaces the repeating cloud texture of every course with computed cumulus clouds and a high veil that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. |

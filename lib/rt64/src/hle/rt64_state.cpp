@@ -976,7 +976,9 @@ namespace RT64 {
         uint32_t faceIndex = uint32_t(workload.drawRanges.faceIndices.first);
         uint32_t rawVertexIndex = uint32_t(workload.drawRanges.triPosFloats.first) / 4;
         static Wr64SkyDetail wr64SkyDetail;
-        wr64SkyDetail.begin();
+        uint32_t wr64SkyCourse = 0;
+        std::memcpy(&wr64SkyCourse, RDRAM + 0xD8170, sizeof(wr64SkyCourse));
+        wr64SkyDetail.begin(wr64SkyCourse);
         for (uint32_t f = 0; f < workload.fbPairCount; f++) {
             auto &fbPair = workload.fbPairs[f];
             for (uint32_t p = 0; p < fbPair.projectionCount; p++) {

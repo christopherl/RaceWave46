@@ -87,7 +87,7 @@ int main() {
         Workload w = draw(scene);
         auto &call = w.fbPairs[0].projections[0].gameCalls[0];
         Params params;
-        sky.begin();
+        sky.begin(0);
         sky.mark(call, w.drawData, params, 0, [&](size_t, double &x, double &z) { x = scene.cameraX; z = scene.cameraZ; return true; });
         require(params.wr64SkyU != 0, "clouds are marked");
         require(call.wr64SkyMotion.valid == started && !call.wr64SkyMotion.cut, "ordinary riding is followed without a cut");
@@ -124,7 +124,7 @@ int main() {
         Scene s;
         for (int frame = 0; frame < 2; ++frame) {
             s.driftU += 1;
-            twice.begin();
+            twice.begin(0);
             for (int i = 0; i < 2; ++i) {
                 Workload w = draw(s);
                 auto &call = w.fbPairs[0].projections[0].gameCalls[0];
@@ -138,7 +138,7 @@ int main() {
         Workload w = draw(s);
         auto &call = w.fbPairs[0].projections[0].gameCalls[0];
         Params params;
-        twice.begin();
+        twice.begin(0);
         twice.mark(call, w.drawData, params, 0, [](size_t, double &x, double &z) { x = z = 0; return true; });
         require(call.wr64SkyMotion.cut && call.wr64SkyMotion.at(500, 500)[0] == 0, "a cut has no motion");
         call.wr64SkyMotion.cut = false;
@@ -149,11 +149,12 @@ int main() {
         require(!call.wr64SkyMotion.valid && std::isfinite(params.wr64SkyU), "bad input leaves the drift alone");
     }
 
-    require(wr64SkyDetailEnabled(), "on by default");
-    setWr64SkyDetail(false);
+    require(wr64SkyDetailEnabled(0), "on by default");
+    setWr64SkyDetail(0, false);
+    require(!wr64SkyDetailEnabled(0) && wr64SkyDetailEnabled(1), "every course has its own sky");
     Workload w = draw(scene);
     Params params;
-    sky.begin();
+    sky.begin(0);
     sky.mark(w.fbPairs[0].projections[0].gameCalls[0], w.drawData, params, 0, [&](size_t, double &x, double &z) { x = scene.cameraX; z = scene.cameraZ; return true; });
     require(params.wr64SkyU == 0 && w.fbPairs[0].projections[0].gameCalls[0].wr64SkyMotion.valid, "the original clouds move evenly too");
     std::cout << "PASS\n";

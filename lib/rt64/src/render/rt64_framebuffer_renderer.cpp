@@ -5,6 +5,7 @@
 #include "../../../../include/wr64_diagnostic_policy.h"
 
 #include "rt64_framebuffer_renderer.h"
+#include "common/rt64_wr64_course_light.h"
 #include "common/rt64_wr64_cloud_coverage_integration.h"
 #include "../common/rt64_wr64_rt_view.h"
 #include "rt64_wr64_layer_trace.h"
@@ -2693,7 +2694,8 @@ namespace RT64 {
                 rt->params.waterDetail = { detailScope ? p.curWorkload->wr64WaterDetailStrength : 0.0f,
                     p.wr64WaterDetailSeconds, detailScope ? p.curWorkload->wr64WaterCurveAmount : 0.0f, 0.0f };
                 const auto wind = wr64WaterWind(p.curWorkload->wr64RtCourse);
-                rt->params.waterWind = { wind[0], wind[1], 0.0f, 0.0f };
+                const uint32_t mood = detailScope && !wr64RTMenuScope ? wr64WaterMoodIndex(p.curWorkload->wr64RtCourse) : 0u;
+                rt->params.waterWind = { wind[0], wind[1], float(mood), mood ? wr64WaterMoodStrength(p.curWorkload->wr64RtCourse) : 0.0f };
                 if (detailScope && rtIndex == 0 && wr64FoamWorkload != p.curWorkload->workloadId) {
                     // Interpolated presentations repeat a workload.
                     wr64FoamWorkload = p.curWorkload->workloadId;
@@ -2714,7 +2716,7 @@ namespace RT64 {
                 // Use the existing water blend multiplier only for raster sky.
                 // Queued RT workloads keep their original strength even when
                 // the frontend has just switched modes or adjusted the slider.
-                rt->params.strength = rasterSkyScope && !rayScope ? wr64RasterSkyStrength : 1.0f;
+                rt->params.strength = (rasterSkyScope && !rayScope ? wr64RasterSkyStrength : 1.0f) * wr64SkyMirror(p.curWorkload->wr64RtCourse);
                 // Torn water mirrors little of the sky.
                 if (rt->capFoam) rt->params.strength = float(rt->params.strength) * (1.0f - 0.5f * rt->capFoam->storm);
                 rt->params.qualityOptions.z = rasterSkyScope && rayScope ? wr64RasterSkyStrength : 0.0f;
@@ -2828,7 +2830,7 @@ namespace RT64 {
                         };
                         const float direct = luminance(shadowLight.diffuse);
                         const float ambient = luminance(shadowLight.ambient);
-                        const float strength = std::clamp(direct / std::max(direct + ambient, 1e-6f), 0.0f, 0.55f);
+                        const float strength = std::clamp(direct / std::max(direct + ambient, 1e-6f), 0.0f, 0.55f) * wr64ShadowStrength(p.curWorkload->wr64RtCourse);
                         rt->params.shadowLight = { shadowLight.toLight[0], shadowLight.toLight[1],
                             shadowLight.toLight[2], strength };
                         rt->params.shadowOptions = { rasterShadowScope ? 0.0f : 1.0f, 0.5f, 30000.0f, 0.0f };
@@ -2844,6 +2846,10 @@ namespace RT64 {
                                 rt->rasterShadowParams.options[3] = strength;
                                 std::copy(shadowLight.toLight.begin(), shadowLight.toLight.end(), rt->rasterShadowParams.light);
                                 rt->rasterShadowParams.light[3] = 1.0f;
+                                const auto sunlight = wr64CourseSunlight(p.curWorkload->wr64RtCourse);
+                                std::copy(sunlight.sun.begin(), sunlight.sun.end(), rt->rasterShadowParams.sun);
+                                std::copy(sunlight.shade.begin(), sunlight.shade.end(), rt->rasterShadowParams.shade);
+                                rt->rasterShadowParams.sun[3] = wr64CourseLightStrength(p.curWorkload->wr64RtCourse);
                             }
                         }
                     }

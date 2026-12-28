@@ -171,7 +171,7 @@ namespace RT64 {
             interop::float4 waterSun = {}; // Direction toward the glittering light, strength.
             interop::float4 waterSunColor = {}; // Color, amount of the light and foam effects.
             interop::float4 foamMap = {}; // First cell x and z, cells per world unit, enabled.
-            interop::float4 waterWind = {}; // Strength of ripples and of surf.
+            interop::float4 waterWind = {}; // Strength of ripples and of surf, look of the course.
             interop::float4 capMap = {}; // As foamMap, for the ocean's drifting foam.
             interop::float4 capDrift = {}; // Wind direction, distance drifted, storm.
             std::array<uint8_t, Wr64WaterFoamMap::PackedBytes> foamCells = {};

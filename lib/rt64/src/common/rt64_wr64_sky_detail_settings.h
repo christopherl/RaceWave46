@@ -1,9 +1,9 @@
 #pragma once
 
-#include <atomic>
+#include "rt64_wr64_course_water.h"
 
 namespace RT64 {
-    inline std::atomic_bool wr64SkyDetailSetting{ true };
-    inline void setWr64SkyDetail(bool enabled) { wr64SkyDetailSetting.store(enabled, std::memory_order_relaxed); }
-    inline bool wr64SkyDetailEnabled() { return wr64SkyDetailSetting.load(std::memory_order_relaxed); }
+    inline Wr64PerCourse<bool> wr64SkyDetailSetting{ true };
+    inline void setWr64SkyDetail(uint32_t course, bool enabled) { wr64SkyDetailSetting.set(course, enabled); }
+    inline bool wr64SkyDetailEnabled(uint32_t course) { return wr64SkyDetailSetting.get(course); }
 }

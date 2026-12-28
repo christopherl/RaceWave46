@@ -13,7 +13,12 @@ namespace RT64 {
     struct Wr64SkyDetail {
         std::array<Wr64CloudDrift, 4> drift;
 
-        void begin() { for (auto &view : drift) view.begin(); }
+        bool enabled = true;
+
+        void begin(uint32_t course) {
+            enabled = wr64SkyDetailEnabled(course);
+            for (auto &view : drift) view.begin();
+        }
 
         // camera(vertex, x, z) reports the camera above the layer, or false
         // when the vertex is not in world space.
@@ -21,7 +26,7 @@ namespace RT64 {
         void mark(Call &call, const Draw &draw, Params &params, uint32_t projection, const Camera &camera) {
             const auto &d = call.callDesc;
             if (wr64RTBackdropSignature(d.triangleCount, d.colorCombiner.L, d.colorCombiner.H, d.otherMode.L, d.otherMode.H)) {
-                if (wr64SkyDetailEnabled()) params.wr64SkyU = -1.0e9f; // WR64_SKY_BACKDROP
+                if (enabled) params.wr64SkyU = -1.0e9f; // WR64_SKY_BACKDROP
                 return;
             }
             if (!wr64RTSkySignature(d.triangleCount, d.colorCombiner.L, d.colorCombiner.H, d.otherMode.L, d.otherMode.H)) return;
@@ -41,7 +46,7 @@ namespace RT64 {
             double x = 0, z = 0;
             if (camera(size_t(draw.faceIndices[first]), x, z) && std::isfinite(x) && std::isfinite(z) &&
                 Wr64SkyChart::fit(points, 18, chart)) call.wr64SkyMotion = view.advance(chart, x, z);
-            if (!wr64SkyDetailEnabled()) return;
+            if (!enabled) return;
             params.wr64SkyU = float(view.whole[0] + 0.5);
             params.wr64SkyV = float(view.whole[1]);
         }
