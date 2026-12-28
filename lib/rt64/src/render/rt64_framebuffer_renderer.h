@@ -36,6 +36,7 @@
 #include "rt64_wr64_raster_shadow.h"
 #include "rt64_wr64_ripple_maps.h"
 #include "rt64_wr64_raster_reflection.h"
+#include "rt64_wr64_water_depth.h"
 #include "rt64_wr64_motion_blur.h"
 
 #if RT_ENABLED
@@ -240,6 +241,7 @@ namespace RT64 {
             std::vector<Wr64RTFenceProxy> fenceProxies;
             std::vector<uint32_t> waterDraws;
             bool stormWater = false;
+            const RenderPipeline *layeredWater = nullptr; // Draws the nearest water depth, if set.
             std::vector<const RenderPipeline *> nativeWaterPipelines;
             std::vector<uint32_t> shoreDraws;
             std::vector<uint32_t> aoOnlyDraws;
@@ -271,6 +273,7 @@ namespace RT64 {
         Wr64RasterSkyPipelines wr64RasterSkyPipelines;
         Wr64RasterShadowPipelines wr64RasterShadowPipelines;
         Wr64RasterReflectionPipelines wr64RasterReflectionPipelines;
+        Wr64WaterDepthPipeline wr64WaterDepthPipeline;
         Wr64RTWorldShadowPipelines wr64RTWorldShadowPipelines;
         Wr64MotionBlur wr64MotionBlur;
         struct Wr64MotionDrawParams {
@@ -312,12 +315,13 @@ namespace RT64 {
             std::unique_ptr<RenderBuffer> paramsBuffer;
             std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> descRealFbSet;
             std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> descDummyFbSet;
-            // Depth of the scene before storm water covers it.
-            std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> wr64DepthCopySet;
-            std::unique_ptr<RenderTexture> wr64DepthCopy;
-            std::unique_ptr<RenderTextureView> wr64DepthCopyView;
-            uint32_t wr64DepthCopyWidth = 0;
-            uint32_t wr64DepthCopyHeight = 0;
+            // Depth of the nearest water, or of the scene before storm water covers it.
+            std::unique_ptr<FramebufferRendererDescriptorFramebufferSet> wr64WaterDepthSet;
+            std::unique_ptr<RenderTexture> wr64WaterDepth;
+            std::unique_ptr<RenderTextureView> wr64WaterDepthView;
+            std::unique_ptr<RenderFramebuffer> wr64WaterDepthTarget;
+            uint32_t wr64WaterDepthWidth = 0;
+            uint32_t wr64WaterDepthHeight = 0;
             std::set<RenderTarget *> transitionRenderTargetSet;
             RenderTargetDrawCall renderTargetDrawCall;
             RenderViewport viewport;
@@ -375,6 +379,7 @@ namespace RT64 {
         uint32_t getTextureIndex(RenderTarget *renderTarget);
         uint32_t getTextureIndex(const FramebufferManager::TileCopy &tileCopy);
         void updateMultisampling();
+        void prepareWr64WaterDepth(RenderWorker *worker, Framebuffer &framebuffer, const RenderTarget *depthTarget);
         void updateShaderDescriptorSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers, bool raytracingEnabled);
         void updateRSPSmoothNormalSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers);
         void updateRSPVertexTestZSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers);

@@ -77,21 +77,34 @@ float wr64OceanFoam(float2 p, float2 slope, float footprint, out float near) {
     return smoothstep(0.98f - cover * 0.9f, 1.28f - cover * 0.8f, lace) * saturate(cover * 2.2f);
 }
 
-// How much of what stands in storm water still shows: the craft and the rider
-// just below the surface do, and fade the deeper they are. Other waves are not
-// part of the copied depth, so they stay hidden. Without a copy nothing shows.
-float wr64StormClear(float4 position, float range) {
+// How much farther than this surface the copied depth lies, along the view ray
+// and as a share of the distance; nearer is negative.
+float wr64DepthBehind(float4 position, float depth) {
 #ifdef __spirv__
     const float w = 1.0f / position.w;
 #else
     const float w = position.w;
 #endif
+    // Along one view ray depth is linear in the reciprocal distance.
+    const float share = 1.0f + w * (depth - position.z) / wr64WaterDetailOptions.w;
+    return share > 0.05f ? 1.0f / share - 1.0f : 19.0f;
+}
+
+// Another wave stands in front of this one. The bed still shows through that
+// one, this wave does not. Folds of the same wave stay together.
+bool wr64WaterCovered(float4 position, float3 worldPosition) {
+    const float nearest = sampleBackgroundDepth(int2(position.xy), 1);
+    if (!(nearest > 0.0f && nearest < position.z) || !(wr64WaterDetailOptions.w < 0.0f)) return false;
+    return -wr64DepthBehind(position, nearest) * length(wr64Camera.xyz - worldPosition) > 10.0f;
+}
+
+// How much of what stands in storm water still shows: the craft and the rider
+// just below the surface do, and fade the deeper they are. Other waves are not
+// part of the copied depth, so they stay hidden. Without a copy nothing shows.
+float wr64StormClear(float4 position, float range) {
     const float behind = sampleBackgroundDepth(int2(position.xy), 1);
     if (!(behind > position.z) || behind >= 1.0f || !(wr64WaterDetailOptions.w < 0.0f)) return 0.0f;
-    // Along one view ray depth is linear in the reciprocal distance.
-    const float share = 1.0f + w * (behind - position.z) / wr64WaterDetailOptions.w;
-    if (!(share > 0.05f)) return 0.0f;
-    return 0.86f * exp(-range * (1.0f / share - 1.0f) / 90.0f);
+    return 0.86f * exp(-range * wr64DepthBehind(position, behind) / 90.0f);
 }
 
 void wr64WaterEffects(float4 position, Wr64WaterDetail detail, float3 worldPosition, float3 surfaceNormal,

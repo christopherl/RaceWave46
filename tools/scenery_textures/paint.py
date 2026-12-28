@@ -220,9 +220,9 @@ def paint(kind, a, rng):
         new = base * (1 + 0.10 * fbm(rng, h, w, 40, 3))[..., None]
     return np.concatenate([np.clip(new, 0, 1), alpha], -1)
 
-def dds(image, path):
-    a = image.astype(np.float32); levels = []
-    while True:
+def dds(image, path, levels=None):
+    a = image.astype(np.float32); ready = levels is not None; levels = levels or []
+    while not ready:
         levels.append((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes())
         h, w = a.shape[:2]
         if h == 1 and w == 1: break
@@ -238,9 +238,45 @@ def dds(image, path):
     assert len(head) == 148
     open(path, 'wb').write(head + b''.join(levels))
 
+# Buoys are two half balls that end right at the edge of their texture. The game
+# draws them on a larger square and repeats that edge outward, which shows as a
+# cross once the small versions for the distance have color there. Draw every
+# size with a round outline that stays one texel clear of it.
+def half_ball(a):
+    if a.shape[:2] != (128, 256): return 0
+    solid = a[..., 3] > 0.5; top, bottom = solid[0].mean(), solid[-1].mean()
+    if min(top, bottom) > 0.03 or not 0.9 < max(top, bottom) < 0.99: return 0
+    return 1 if bottom > top else -1
+
+def ball_levels(a, side):
+    if side < 0: a = a[::-1]
+    weight = np.where(a[..., 3:] > 0.9, 1.0, 0.0); color = a[..., :3] * weight
+    # Color of the rim beyond the outline, for the texels that share it.
+    for _ in range(12):
+        grown = [pad(np.concatenate([color, weight], -1), 1, (False, False))[y:y + 128, x:x + 256] for y in range(3) for x in range(3)]
+        spread = np.mean(grown, 0); empty = weight[..., 0] < 1e-3
+        color[empty], weight[empty] = spread[empty][:, :3], spread[empty][:, 3:]
+    color = color / np.maximum(weight, 1e-3)
+    levels, w = [], 256
+    while w >= 16:
+        h, step = w // 2, 256 // w
+        small = color.reshape(h, step, w, step, 3).mean((1, 3))
+        y, x = np.mgrid[0:h, 0:w] + 0.5
+        radius = min(0.972 * w / 2, w / 2 - 1.5)
+        cover = np.clip(radius - np.hypot(x - w / 2, h - y) + 0.5, 0, 1)
+        cover[0] = 0; cover[:, 0] = 0; cover[:, -1] = 0
+        level = np.concatenate([small, cover[..., None]], -1)
+        levels.append((np.clip(level[::side], 0, 1) * 255 + 0.5).astype(np.uint8).tobytes()); w //= 2
+    return levels
+
 def work(job):
     kind, name, source, out = job
     a = load(source)
+    if kind == 'ball':
+        side = half_ball(a)
+        if not side: return None
+        dds(a, os.path.join(out, 'textures', name + '.dds'), ball_levels(a, side))
+        return name
     r = paint(kind, a, np.random.default_rng(zlib.crc32(name.encode())))
     dds(r, os.path.join(out, 'textures', name + '.dds'))
     return name
@@ -250,8 +286,11 @@ def main():
     data = json.load(open(os.path.join(pack, 'rt64.json')))
     where = {t['hashes']['rt64']: t['path'] for t in data['textures']}
     jobs = [(k, n, os.path.join(pack, where[n]), out) for k, v in MATERIALS.items() for n in v.split() if not only or n in only]
+    painted = {j[1] for j in jobs}
+    jobs += [('ball', n, os.path.join(pack, p), out) for n, p in where.items()
+        if p.endswith('.dds') and n not in painted and (not only or n in only)]
     os.makedirs(os.path.join(out, 'textures'), exist_ok=True)
-    with Pool(min(10, os.cpu_count() or 1)) as pool: done = pool.map(work, jobs, 1)
+    with Pool(min(10, os.cpu_count() or 1)) as pool: done = [n for n in pool.map(work, jobs, 4) if n]
     json.dump({'configuration': data['configuration'], 'textures': [{'hashes': {'rt64': n}, 'path': f'textures/{n}.dds'} for n in done]},
         open(os.path.join(out, 'rt64.json'), 'w'), indent=1)
     print(len(done), 'textures')

@@ -22,6 +22,7 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
     WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
     const Wr64WaterDetail detail = wr64WaterDetail(worldPosition, surfaceNormalCrest.w);
+    if (wr64WaterCovered(position, worldPosition)) discard;
     const float3 reflectionNormal = surfaceNormalCrest.xyz;
     const float3 geometricNormal = cross(ddx(worldPosition), ddy(worldPosition));
     if (!RasterPS(getRenderParams(), position, wr64WaterDetailTexcoord(detail, uv), smoothColor, flatColor,
