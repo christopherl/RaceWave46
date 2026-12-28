@@ -2,6 +2,7 @@
 #define WR64_WATER_PARAMS_INCLUDED
 #include "shared/rt64_wr64_rt_celestial.h"
 #include "Wr64WaterDetail.hlsli"
+#include "Wr64WaterRipples.hlsli"
 
 // The native raster pipeline uses dual-source blending into one attachment.
 // Wrapper entry points must preserve RasterPS's Vulkan output decorations;
@@ -43,6 +44,7 @@ cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64WaterSun; // Direction toward the light that glitters, strength in w.
     float4 wr64WaterSunColor; // Color; amount of the light and foam effects in w.
     float4 wr64FoamMap; // First cell x and z, cells per world unit, enabled.
+    float4 wr64WaterWind; // Strength of the ripples and of the surf for this course.
     uint4 wr64FoamCells[WR64_FOAM_WINDOW * WR64_FOAM_WINDOW / 16]; // One byte per cell.
 };
 
@@ -56,9 +58,12 @@ float wr64ReflectionMaxDistance() {
 
 // Call before any discard or divergent branch: this takes derivatives.
 Wr64WaterDetail wr64WaterDetail(float3 worldPosition, float crest) {
-    const float footprint = max(length(ddx(worldPosition.xz)), length(ddy(worldPosition.xz)));
+    const float2 across = float2(length(ddx(worldPosition.xz)), length(ddy(worldPosition.xz)));
+    const float footprint = max(across.x, across.y);
+    // Supersampling covers part of a pixel stretched by a flat view.
+    const float sharp = max(min(across.x, across.y), footprint * 0.5f);
     return wr64WaterDetailEvaluate(wr64Enabled != 0 ? wr64WaterDetailOptions.x : 0.0f,
-        wr64WaterDetailOptions.y, worldPosition, wr64Camera.xyz, crest, footprint);
+        worldPosition, wr64Camera.xyz, crest, footprint, wr64WaterRipples(worldPosition.xz, sharp, wr64WaterWind.x));
 }
 
 #include "Wr64WaterEffects.hlsli"

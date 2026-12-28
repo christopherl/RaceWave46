@@ -50,6 +50,7 @@ The eight race courses are Sunny Beach, Sunset Bay, Drake Lake, Marine Fortress,
 | Feature | Details |
 | --- | --- |
 | **Water Detail** | Fine ripples, livelier glints and light foam in each course's own water colors. Off by default; wave shape and handling stay the same. |
+| **Dolphin Park Ocean (Trial)** | Replaces the waves of Dolphin Park with a simulated ocean that jet skis and wakes react to. Off by default; other courses never change. |
 | **Water Reflections** | Original, Rasterized or Ray Traced rendering. The added methods reflect scenery and objects on the water. |
 | **Independent Sky Reflections** | A separate switch and choice of Rasterized or Ray Traced reflections for the sky and celestial effects. |
 | **Shadows** | Original, Rasterized or Ray Traced shadows, with work covering course worlds, introductions and the ending. |

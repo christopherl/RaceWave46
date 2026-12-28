@@ -284,6 +284,7 @@ add_executable(WaveRace64Recompiled
     src/wr64_twilight_buoy_lights.cpp
     src/wr64_sunny_water.cpp
     src/wr64_wave_distance.cpp
+    src/wr64_ocean_swell.cpp
     src/wr64_sunny_actors.cpp
     src/wr64_sunny_buoys.cpp
     src/wr64_sunny_animals.cpp

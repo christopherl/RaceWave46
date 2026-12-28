@@ -34,6 +34,7 @@
 #include "rt64_wr64_rt_water.h"
 #include "rt64_wr64_raster_sky.h"
 #include "rt64_wr64_raster_shadow.h"
+#include "rt64_wr64_ripple_maps.h"
 #include "rt64_wr64_raster_reflection.h"
 #include "rt64_wr64_motion_blur.h"
 
@@ -137,6 +138,7 @@ namespace RT64 {
             uint32_t racerMask;
         };
         Wr64WaterFoamMap wr64FoamMap;
+        Wr64RippleMaps wr64RippleMaps;
         uint64_t wr64FoamWorkload = UINT64_MAX;
         struct Wr64RTParams {
             interop::float4 camera;
@@ -166,9 +168,10 @@ namespace RT64 {
             interop::float4 waterSun = {}; // Direction toward the glittering light, strength.
             interop::float4 waterSunColor = {}; // Color, amount of the light and foam effects.
             interop::float4 foamMap = {}; // First cell x and z, cells per world unit, enabled.
+            interop::float4 waterWind = {}; // Strength of ripples and of surf.
             std::array<uint8_t, Wr64WaterFoamMap::PackedBytes> foamCells = {};
         };
-        static_assert(sizeof(Wr64RTParams) == 3808 + Wr64WaterFoamMap::PackedBytes, "WR64 reflection constants must match the water shader");
+        static_assert(sizeof(Wr64RTParams) == 3824 + Wr64WaterFoamMap::PackedBytes, "WR64 reflection constants must match the water shader");
 
         // One owner per native race view. GPU allocations and descriptor sets
         // survive together until the workload queue's existing completion fence.

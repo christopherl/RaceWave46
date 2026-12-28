@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace RT64 {
@@ -23,6 +24,25 @@ namespace RT64 {
         return true;
     }
 
+    // This runs for every actor vertex, where the C library versions of
+    // isfinite and nextafter were a visible share of the frame.
+    inline bool wr64RTFinite(float value) {
+        uint32_t bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return (bits & 0x7F800000u) != 0x7F800000u;
+    }
+
+    // The neighbouring float above (or below) a finite value.
+    inline float wr64RTNextFloat(float value, bool up) {
+        if (value == 0.0f) return up ? std::numeric_limits<float>::denorm_min() : -std::numeric_limits<float>::denorm_min();
+        if (!wr64RTFinite(value)) return value;
+        uint32_t bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        bits += ((value > 0.0f) == up) ? 1u : ~0u;
+        std::memcpy(&value, &bits, sizeof(bits));
+        return value;
+    }
+
     struct Wr64RTActorShadowBounds {
         std::array<float, 3> minimum{}, maximum{};
         bool populated = false;
@@ -36,9 +56,9 @@ namespace RT64 {
         bool include(const std::array<float, 3> &position, const std::array<float, 3> &velocity,
             const std::array<float, 16> &matrix) {
             if (!reliable) return false;
-            for (float value : position) if (!std::isfinite(value)) { invalidate(); return false; }
-            for (float value : velocity) if (!std::isfinite(value)) { invalidate(); return false; }
-            for (float value : matrix) if (!std::isfinite(value)) { invalidate(); return false; }
+            for (float value : position) if (!wr64RTFinite(value)) { invalidate(); return false; }
+            for (float value : velocity) if (!wr64RTFinite(value)) { invalidate(); return false; }
+            for (float value : matrix) if (!wr64RTFinite(value)) { invalidate(); return false; }
             std::array<float, 3> lo{}, hi{};
             for (uint32_t axis = 0; axis < 3; ++axis) {
                 double current = matrix[12 + axis], previous = current;
@@ -54,11 +74,9 @@ namespace RT64 {
                 // including cancellation at large world coordinates. Outward
                 // float rounding keeps this a bound rather than a tight fit.
                 const double margin = 16.0 * std::numeric_limits<float>::epsilon() * magnitude;
-                lo[axis] = std::nextafter(float(std::min(current, previous) - margin),
-                    -std::numeric_limits<float>::infinity());
-                hi[axis] = std::nextafter(float(std::max(current, previous) + margin),
-                    std::numeric_limits<float>::infinity());
-                if (!std::isfinite(lo[axis]) || !std::isfinite(hi[axis])) { invalidate(); return false; }
+                lo[axis] = wr64RTNextFloat(float(std::min(current, previous) - margin), false);
+                hi[axis] = wr64RTNextFloat(float(std::max(current, previous) + margin), true);
+                if (!wr64RTFinite(lo[axis]) || !wr64RTFinite(hi[axis])) { invalidate(); return false; }
             }
             for (uint32_t axis = 0; axis < 3; ++axis) {
                 minimum[axis] = populated ? std::min(minimum[axis], lo[axis]) : lo[axis];

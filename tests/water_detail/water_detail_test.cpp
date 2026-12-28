@@ -3,7 +3,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
-#include <regex>
 #include <string>
 #include <vector>
 
@@ -36,6 +35,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 3000; ++i) { step = clock.advance(i, true, now += .05); require(step.seconds >= 0 && step.seconds < 64, "wrapped clock"); }
     require(near(wr64WaterDetailSeconds(10, .05f, 1), 10) && near(wr64WaterDetailSeconds(10, .05f, 0), 9.95f), "interpolated presentation");
     require(near(wr64WaterDetailSeconds(.01f, .05f, 0), 63.96f), "interpolation across the wrap");
+    require(wr64WaterWind(4)[0] < 0.5f && wr64WaterWind(1)[0] == 1.0f && wr64WaterWind(UINT32_MAX)[0] == 1.0f, "only the lake is calm");
     std::vector<uint8_t> ram(0x800000);
     const auto still = Wr64WaterDetailClock::waves(ram.data(), ram.size());
     ram[0x162420 + 60 * 100] = 1;
@@ -45,11 +45,7 @@ int main(int argc, char **argv) {
     const std::string root = argv[1] + std::string("/");
     const std::string detail = text(root + "Wr64WaterDetail.hlsli");
     require(detail.find("WR64_WATER_DETAIL_PERIOD 64.0f") != std::string::npos, "shared period");
-    // Whole cycles per period, or the ripples would jump when the clock wraps.
-    const std::regex ripple(R"(float4\(\s*(-?[\d.]+)f,\s*(-?[\d.]+)f,\s*([\d.]+)f,\s*(\d+)\.0f\))");
-    int ripples = 0;
-    for (std::sregex_iterator it(detail.begin(), detail.end(), ripple), end; it != end; ++it) ++ripples;
-    require(ripples == 10, "every ripple has whole cycles");
+    require(text(root + "Wr64WaterParams.hlsli").find("wr64WaterRipples(worldPosition.xz, sharp, wr64WaterWind.x)") != std::string::npos, "ripples come from the spectrum");
     // Each water shader looks up and shades the detail exactly once.
     for (const char *name : {"Wr64WaterDetailPS", "Wr64RasterShadowWaterPS", "Wr64RasterSkyWaterPS", "Wr64RasterReflectionWaterPS",
         "Wr64WaterReflectionPS", "Wr64WaterSkyReflectionPS", "Wr64CachedSkyRTObjectsPS", "Wr64RayTracedSkyOnlyPS"}) {

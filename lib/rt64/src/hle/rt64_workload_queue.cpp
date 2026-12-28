@@ -122,11 +122,11 @@ namespace RT64 {
         int nextWriteCursor = (writeCursor + 1) % workloads.size();
 
         // Stall the thread until the barrier is lifted if we're trying to write on a workload being used by the GPU.
-        bool waitForBarrier;
-        do {
-            const std::scoped_lock lock(cursorMutex);
-            waitForBarrier = (nextWriteCursor == barrierCursor);
-        } while (waitForBarrier);
+        // Sleep instead of spinning: a busy core takes power the GPU needs to catch up.
+        {
+            std::unique_lock<std::mutex> lock(cursorMutex);
+            barrierCondition.wait(lock, [&] { return nextWriteCursor != barrierCursor; });
+        }
 
         // Modify the cursor and notify anything waiting on the queue.
         {
@@ -1102,8 +1102,12 @@ namespace RT64 {
     }
 
     void WorkloadQueue::threadAdvanceBarrier() {
-        std::scoped_lock<std::mutex> cursorLock(cursorMutex);
-        barrierCursor = (barrierCursor + 1) % workloads.size();
+        {
+            std::scoped_lock<std::mutex> cursorLock(cursorMutex);
+            barrierCursor = (barrierCursor + 1) % workloads.size();
+        }
+
+        barrierCondition.notify_all();
     }
 
     void WorkloadQueue::threadAdvanceWorkloadId(uint64_t newWorkloadId) {

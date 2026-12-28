@@ -221,6 +221,7 @@ namespace RT64 {
         uint32_t wr64RasterShadowMap;
         uint32_t wr64RasterReflectionParams;
         uint32_t wr64RasterReflectionColor;
+        uint32_t wr64Ripples[3];
 
         FramebufferRendererDescriptorCommonSet(const SamplerLibrary &samplerLibrary, bool raytracing, RenderDevice *device = nullptr) {
             builder.begin();
@@ -300,6 +301,7 @@ namespace RT64 {
             wr64RasterShadowMap = builder.addTexture(74);
             wr64RasterReflectionParams = builder.addConstantBuffer(75);
             wr64RasterReflectionColor = builder.addTexture(76);
+            for (uint32_t i = 0; i < 3; ++i) wr64Ripples[i] = builder.addTexture(77 + i);
             builder.end();
 
             if (device != nullptr) {

@@ -51,6 +51,13 @@ namespace RT64 {
         }
     };
 
+    // Strength of the wind ripples and of the surf along the shore. Drake Lake
+    // lies in still morning mist and should mirror its surroundings.
+    inline std::array<float, 2> wr64WaterWind(uint32_t course) {
+        constexpr uint32_t DrakeLake = 4;
+        return course == DrakeLake ? std::array<float, 2>{ 0.22f, 0.45f } : std::array<float, 2>{ 1.0f, 1.0f };
+    }
+
     // Extra presentations between two native frames look back along the step.
     inline float wr64WaterDetailSeconds(float seconds, float delta, float curFrameWeight) {
         const float weight = std::isfinite(curFrameWeight) ? std::clamp(curFrameWeight, 0.0f, 1.0f) : 1.0f;

@@ -88,11 +88,11 @@ static constexpr int32_t Wr64PresentDrainFrames = 1;
         int nextWriteCursor = (writeCursor + 1) % presents.size();
 
         // Stall the thread until the barrier is lifted if we're trying to write on a present being used by the GPU.
-        bool waitForBarrier;
-        do {
-            const std::scoped_lock lock(cursorMutex);
-            waitForBarrier = (nextWriteCursor == barrierCursor);
-        } while (waitForBarrier);
+        // Sleep instead of spinning: a busy core takes power the GPU needs to catch up.
+        {
+            std::unique_lock<std::mutex> lock(cursorMutex);
+            barrierCondition.wait(lock, [&] { return nextWriteCursor != barrierCursor; });
+        }
 
         // Modify the cursor and notify anything waiting on the queue.
         {
@@ -1030,8 +1030,12 @@ static constexpr int32_t Wr64PresentDrainFrames = 1;
     }
     
     void PresentQueue::threadAdvanceBarrier() {
-        std::scoped_lock<std::mutex> cursorLock(cursorMutex);
-        barrierCursor = (barrierCursor + 1) % presents.size();
+        {
+            std::scoped_lock<std::mutex> cursorLock(cursorMutex);
+            barrierCursor = (barrierCursor + 1) % presents.size();
+        }
+
+        barrierCondition.notify_all();
     }
 
     void PresentQueue::threadLoop() {

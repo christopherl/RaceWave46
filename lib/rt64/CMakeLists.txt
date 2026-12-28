@@ -334,6 +334,7 @@ set (SOURCES
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_rt_water.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_sky.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_shadow.cpp"
+    "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_ripple_maps.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_reflection.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_motion_blur.cpp"
     "${PROJECT_SOURCE_DIR}/src/common/rt64_common.cpp"

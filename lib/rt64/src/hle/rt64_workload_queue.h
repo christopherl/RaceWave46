@@ -68,6 +68,7 @@ namespace RT64 {
         int barrierCursor;
         std::mutex cursorMutex;
         std::condition_variable cursorCondition;
+        std::condition_variable barrierCondition;
         uint64_t workloadId;
         uint64_t lastPresentId;
         std::mutex workloadIdMutex;

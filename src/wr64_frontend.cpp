@@ -71,6 +71,7 @@
 // wr64::frontend::register_game below is this project doing exactly that.
 std::vector<recomp::GameEntry> supported_games{};
 extern SDL_Window* window;
+extern std::atomic_bool wr64OceanSwellEnabled;
 
 namespace wr64::frontend {
 namespace {
@@ -697,6 +698,13 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::wr64WaterEffects.store(std::get<bool>(value), std::memory_order_relaxed);
+            });
+        enhancementsConfig.add_bool_option("dolphin_ocean", "Dolphin Park Ocean (Trial)",
+            "Replaces the waves of Dolphin Park with a simulated ocean of thousands of overlapping waves. Unlike the other water choices this is not only visual: jet skis, wakes and everything else afloat react to the new waves. Other courses are never changed.\n\nApplies immediately.", false);
+        enhancementsConfig.add_option_change_callback("dolphin_ocean",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                wr64OceanSwellEnabled.store(std::get<bool>(value), std::memory_order_relaxed);
             });
         enhancementsConfig.add_enum_option("water_reflections", "Water Reflections",
             "Original uses the game's original water rendering. Rasterized and Ray Traced require Direct3D 12. Ray Traced also requires compatible ray-tracing hardware. Rasterized provides scenery and object reflections without hardware ray tracing, on all courses and Dolphin Park's opening. Sky Reflections is a separate choice.\n\nTwo-player reflections require Enhanced visual detail before loading the race. Unavailable saved choices use Original rendering until their requirements are met.",

@@ -838,6 +838,8 @@ namespace RT64 {
                         rt->rasterReflectionTarget.color(), RenderTextureLayout::SHADER_READ);
                 }
                 rt->descriptor->setBuffer(rt->descriptor->RtParams, rt->paramsBuffer.get(), sizeof(Wr64RTParams));
+                for (uint32_t i = 0; i < Wr64RippleSpectrum::Cascades; ++i)
+                    rt->descriptor->setTexture(rt->descriptor->wr64Ripples[i], wr64RippleMaps.texture(i), RenderTextureLayout::SHADER_READ);
                 if (!rt->rasterReflections && !rt->rasterSky && !rt->raySkyOnly && rt->skyScopeSeen && rt->skyCaptureBuffer)
                     rt->descriptor->setBuffer(rt->descriptor->wr64SkyCapture, rt->skyCaptureBuffer.get(), Wr64SkyCaptureBytes);
                 rt->descriptor->setBuffer(rt->descriptor->posBuffer, outputBuffers->worldPosBuffer.buffer.get(), outputBuffers->worldPosBuffer.allocatedSize);
@@ -1793,6 +1795,8 @@ namespace RT64 {
             vertexProcessor->recordCommandList(worker, shaderLibrary, outputBuffers);
         }
 
+        wr64RippleMaps.record(worker);
+
         for (auto &view : wr64RTViews) {
             auto *rt = &view;
             if (rt->prepared && !rt->rasterReflections && !rt->rasterSky && !rt->raySkyOnly && rt->skyScopeSeen && rt->skyCaptureBuffer) {
@@ -2487,6 +2491,8 @@ namespace RT64 {
             }
             return racerMask;
         };
+        // Neighbouring triangles share vertices; each needs to be enclosed once.
+        std::vector<uint8_t> wr64EnclosedVertices;
         auto wr64ExpandActorShadowBounds = [&](const GameCall &call, uint32_t racerMask) {
             uint32_t racer = 0;
             while ((1u << racer) != racerMask) ++racer;
@@ -2501,8 +2507,11 @@ namespace RT64 {
             // Identity/provenance and face bounds already passed the actor
             // classifier. Bounds are only an optimization: any missing stream
             // invalidates this racer instead of removing its caster identity.
+            if (wr64EnclosedVertices.size() < drawData.worldIndices.size()) wr64EnclosedVertices.resize(drawData.worldIndices.size(), 0);
             for (uint64_t face = first; bounds.reliable && face < end; ++face) {
                 const uint32_t vertex = drawData.faceIndices[size_t(face)];
+                if (wr64EnclosedVertices[vertex]) continue;
+                wr64EnclosedVertices[vertex] = 1;
                 const size_t pos = size_t(vertex) * 3;
                 const uint32_t world = drawData.worldIndices[vertex];
                 if (pos + 3 > drawData.posFloats.size() || pos + 3 > drawData.velFloats.size() ||
@@ -2588,6 +2597,8 @@ namespace RT64 {
                 rt->waterDetailOnly = detailScope && !rayScope && !rasterSkyScope && !rasterShadowScope && !rasterReflectionScope;
                 rt->params.waterDetail = { detailScope ? p.curWorkload->wr64WaterDetailStrength : 0.0f,
                     p.wr64WaterDetailSeconds, detailScope ? p.curWorkload->wr64WaterCurveAmount : 0.0f, 0.0f };
+                const auto wind = wr64WaterWind(p.curWorkload->wr64RtCourse);
+                rt->params.waterWind = { wind[0], wind[1], 0.0f, 0.0f };
                 if (detailScope && rtIndex == 0 && wr64FoamWorkload != p.curWorkload->workloadId) {
                     // Interpolated presentations repeat a workload.
                     wr64FoamWorkload = p.curWorkload->workloadId;
@@ -5562,6 +5573,8 @@ namespace RT64 {
                         }
                     }
                 }
+                // Every water shader declares the ripple maps, even at 0%.
+                if (rt->prepared) rt->prepared = wr64RippleMaps.update(worker, float(rt->params.waterDetail.y));
                 if (rt->prepared && float(rt->params.waterSunColor.w) > 0.0f && wr64FoamMap.used()) {
                     const auto cell = wr64FoamMap.pack(rt->params.foamCells.data(), float(rt->params.camera.x),
                         float(rt->params.camera.z), rt->foamForward[0], rt->foamForward[1]);

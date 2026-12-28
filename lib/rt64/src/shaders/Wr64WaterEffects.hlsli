@@ -55,18 +55,18 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
     float foam = 0.0f;
 
     if (wr64FoamMap.w > 0.0f) {
-        const float2 map = wr64FoamSample(p + detail.slope * 40.0f);
+        const float2 map = wr64FoamSample(p + detail.slope * 22.0f);
         if (map.x + map.y > 0.0f) {
             // Waves run up the shore and pull back, not everywhere at once.
             const float phase = sin(p.x * 0.0071f + 1.7f * sin(p.y * 0.0053f)) + sin(p.y * 0.0083f);
             const float lap = 0.5f + 0.5f * sin(seconds * (13.0f / 64.0f) * turn + phase * 3.0f);
-            const float shore = saturate(map.y * 1.5f - 0.50f + 0.35f * lap * map.y);
+            const float shore = saturate(map.y * 1.5f - 0.50f + 0.35f * lap * map.y) * wr64WaterWind.y;
             const float cover = max(saturate(map.x * 1.15f), shore);
             // Thin bright walls around dark bubbles, as real foam breaks up.
             float lace = 0.55f;
             const float detailFade = saturate(1.6f - detail.footprint * 0.22f);
             [branch] if (cover > 0.02f && detailFade > 0.0f) {
-                const float2 drift = detail.slope * 14.0f;
+                const float2 drift = detail.slope * 9.0f;
                 const float2 coarse = abs(wr64FoamNoise2((p + drift) * 0.055f) * 2.0f - 1.0f);
                 const float2 fine = abs(wr64FoamNoise2((p - drift) * 0.2f + 17.0f) * 2.0f - 1.0f);
                 lace = lerp(0.55f, 1.0f - (coarse.x * 0.42f + fine.x * 0.36f + fine.y * 0.22f), detailFade);
@@ -90,34 +90,23 @@ void wr64WaterEffects(Wr64WaterDetail detail, float3 worldPosition, float3 surfa
         // Glitter: which slope would mirror the sun, and how close is ours?
         const float3 h = v + sun;
         if (h.y > 0.02f) {
-            const float2 slope = -n.xz / max(n.y, 0.2f) + detail.slope * 1.5f;
-            const float2 miss = slope + h.xz / h.y;
+            const float2 miss = -n.xz / max(n.y, 0.2f) + detail.slope * 1.25f + h.xz / h.y;
             // The path stretches toward the sun and stays narrow across.
-            const float along = dot(miss, toSun), across = dot(miss, float2(-toSun.y, toSun.x));
-            const float2 off = float2(across * 0.8f, along * 0.45f);
-            const float distance2 = dot(off, off);
-            const float path = saturate(exp(-distance2 * 4.0f) * 1.1f - 0.1f) * saturate(1.5f - v.y);
-            [branch] if (path > 0.01f) {
-                // Small wind ripples below the size of the relit ones. Where
-                // their slope happens to mirror the sun, a curved glint opens;
-                // it is stretched across the view, as on real water.
-                const float2 local = float2(dot(p, float2(-toSun.y, toSun.x)), dot(p, toSun) * 1.9f);
-                float sparks = 0.0f, resolvedSum = 0.0f;
-                [loop] for (int layer = 0; layer < 2; ++layer) {
-                    const float scale = layer == 0 ? 0.16f : 0.055f;
-                    const float resolved = saturate(1.8f - detail.footprint * scale * 1.1f);
-                    // The fine layer alone is enough close by.
-                    if (resolved <= 0.0f || resolvedSum >= 1.0f) continue;
-                    const float2 q = local * scale + float(layer) * 31.7f + detail.slope * 4.0f;
-                    const float2 micro = wr64FoamNoise2(q + seconds * float2(0.9f, 0.5f)) * 2.0f - 1.0f;
-                    const float2 facet = micro * 0.62f + off;
-                    sparks += exp(-dot(facet, facet) * 34.0f) * resolved;
-                    resolvedSum += resolved;
-                }
-                // Unresolved ripples blur into an even shine far away.
-                const float sheen = exp(-distance2 * 9.0f) * (0.16f + 0.44f * saturate(1.0f - resolvedSum * 0.6f));
-                const float glint = saturate(sheen + sparks * path * 1.3f) * wr64WaterSun.w * amount * (1.0f - foam);
-                color.rgb = lerp(color.rgb, max(color.rgb, wr64WaterSunColor.rgb), glint);
+            const float2 off = float2(dot(miss, float2(-toSun.y, toSun.x)), dot(miss, toSun) * 0.5f);
+            // Share of the ripples inside this pixel that mirror the sun. Up
+            // close there is hardly any spread and single facets flash; far
+            // away the same light arrives as an even, broader band.
+            const float spread = 0.0011f + detail.roughness * 1.6f + min(detail.footprint, 40.0f) * 0.00035f;
+            const float square = dot(off, off);
+            const float mirror = 0.0085f / spread * exp(-0.5f * square / spread);
+            // A little of it scatters around each flash, as in the eye.
+            const float halo = 0.10f * exp(-0.5f * square / (spread * 5.0f + 0.004f));
+            const float energy = (mirror + halo) * wr64WaterSun.w * amount * (1.0f - foam);
+            if (energy > 0.003f) {
+                const float glint = 1.0f - exp(-energy);
+                // The brightest flashes burn out to white.
+                const float3 shine = lerp(wr64WaterSunColor.rgb, 1.0f, saturate(energy * 0.4f));
+                color.rgb = lerp(color.rgb, max(color.rgb, shine), glint);
                 alpha.a = lerp(alpha.a, 1.0f, glint);
             }
         }
