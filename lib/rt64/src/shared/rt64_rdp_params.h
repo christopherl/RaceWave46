@@ -26,6 +26,8 @@ namespace interop {
         // in U leaves a draw alone; see Wr64Clouds.hlsli.
         float wr64SkyU;
         float wr64SkyV;
+        float wr64Spray; // One is a puff, two the jet of a craft; see Wr64Spray.hlsli.
+        float wr64Unused[3]; // Keeps the size a multiple of 16 on both sides.
     };
 #ifdef HLSL_CPU
 };

@@ -19,6 +19,13 @@ float2 wr64FoamNoise2(float2 p) {
         lerp(wr64FoamHash2(i + float2(0, 1)), wr64FoamHash2(i + float2(1, 1)), f.x), f.y);
 }
 
+// Waves run up the shore and pull back, not everywhere at once. Water and land
+// share this rhythm.
+float wr64ShoreLap(float2 p, float seconds) {
+    const float phase = sin(p.x * 0.0071f + 1.7f * sin(p.y * 0.0053f)) + sin(p.y * 0.0083f);
+    return 0.5f + 0.5f * sin(seconds * (13.0f / 64.0f) * 6.2831853f + phase * 3.0f);
+}
+
 // Wake in x, shore in y, both zero to one.
 float2 wr64FoamCell(int2 cell) {
     const uint index = uint(cell.y) * WR64_FOAM_WINDOW + uint(cell.x);
@@ -98,6 +105,30 @@ bool wr64WaterCovered(float4 position, float3 worldPosition) {
     return -wr64DepthBehind(position, nearest) * length(wr64Camera.xyz - worldPosition) > 10.0f;
 }
 
+#if defined(MULTISAMPLING)
+Texture2DMS<float> wr64SceneDepth : register(t1, space3);
+#else
+Texture2D<float> wr64SceneDepth : register(t1, space3);
+#endif
+
+// The last bit of water above the ground is clear. Without it the coarse waves
+// cut a hard, angular line into the beach.
+float wr64WaterEdge(float4 position, float3 worldPosition) {
+    if (gConstants.padding.z != WR64_WATER_EDGE_TAG || !(wr64WaterDetailOptions.w < 0.0f)) return 1.0f;
+    const float behind = wr64SceneDepth.Load(int3(position.xy, 0)
+#if defined(MULTISAMPLING)
+        .xy, 0
+#endif
+        );
+    if (!(behind > position.z) || behind >= 1.0f) return 1.0f;
+    const float3 toEye = wr64Camera.xyz - worldPosition;
+    const float through = length(toEye) * wr64DepthBehind(position, behind);
+    // By depth over a beach; walls keep their line but for a narrow seam.
+    const float depth = through * abs(normalize(toEye).y);
+    const float edge = smoothstep(0.0f, 1.0f, max(depth / 4.5f, through / 26.0f));
+    return lerp(1.0f, edge, saturate(asfloat(gConstants.padding.y)));
+}
+
 // How much of what stands in storm water still shows: the craft and the rider
 // just below the surface do, and fade the deeper they are. Other waves are not
 // part of the copied depth, so they stay hidden. Without a copy nothing shows.
@@ -140,9 +171,7 @@ void wr64WaterEffects(float4 position, Wr64WaterDetail detail, float3 worldPosit
     if (wr64FoamMap.w > 0.0f) {
         const float2 map = wr64FoamSample(p + detail.slope * 22.0f);
         if (map.x + map.y > 0.0f) {
-            // Waves run up the shore and pull back, not everywhere at once.
-            const float phase = sin(p.x * 0.0071f + 1.7f * sin(p.y * 0.0053f)) + sin(p.y * 0.0083f);
-            const float lap = 0.5f + 0.5f * sin(seconds * (13.0f / 64.0f) * turn + phase * 3.0f);
+            const float lap = wr64ShoreLap(p, seconds);
             const float shore = saturate(map.y * 1.5f - 0.50f + 0.35f * lap * map.y) * wr64WaterWind.y;
             const float cover = max(saturate(map.x * 1.15f), shore);
             // Thin bright walls around dark bubbles, as real foam breaks up.

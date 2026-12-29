@@ -222,6 +222,7 @@ namespace RT64 {
         uint32_t wr64RasterReflectionParams;
         uint32_t wr64RasterReflectionColor;
         uint32_t wr64Ripples[3];
+        uint32_t wr64VolumeClouds[3];
 
         FramebufferRendererDescriptorCommonSet(const SamplerLibrary &samplerLibrary, bool raytracing, RenderDevice *device = nullptr) {
             builder.begin();
@@ -302,6 +303,7 @@ namespace RT64 {
             wr64RasterReflectionParams = builder.addConstantBuffer(75);
             wr64RasterReflectionColor = builder.addTexture(76);
             for (uint32_t i = 0; i < 3; ++i) wr64Ripples[i] = builder.addTexture(77 + i);
+            for (uint32_t i = 0; i < 3; ++i) wr64VolumeClouds[i] = builder.addTexture(80 + i);
             builder.end();
 
             if (device != nullptr) {
@@ -702,11 +704,13 @@ namespace RT64 {
     struct VideoInterfaceDescriptorSet : RenderDescriptorSetBase {
         uint32_t gInput;
         uint32_t gSampler;
+        uint32_t gGlow; // Any texture while there is no glow.
 
         VideoInterfaceDescriptorSet(const RenderSampler *sampler, RenderDevice *device = nullptr) {
             builder.begin();
             gInput = builder.addTexture(1);
             gSampler = builder.addImmutableSampler(2, &sampler);
+            gGlow = builder.addTexture(3);
             builder.end();
 
             if (device != nullptr) {

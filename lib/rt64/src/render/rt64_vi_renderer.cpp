@@ -3,6 +3,7 @@
 //
 
 #include "common/rt64_wr64_lens.h"
+#include "common/rt64_wr64_rt_settings.h"
 #include "common/rt64_wr64_rain.h"
 #include "common/rt64_wr64_lightning.h"
 #include "rt64_vi_renderer.h"
@@ -48,6 +49,16 @@ namespace RT64 {
         return windowCenter + relativeCoordinate * relativeScale;
     }
 
+    void VIRenderer::prepareLook(const RenderParams &p) {
+        glowTexture = nullptr;
+        lookLevel = lookFade.update(wr64LensClock());
+        glow.prepare(p.device);
+        if (p.wr64BootLogo || lookLevel <= 0.0f || wr64GlowSetting.get(lookFade.course) <= 0.0f) return;
+        const hlslpp::float2 picture = computeHDSize(hlslpp::float2(p.vi->fbSize()), p.resolutionScale, p.downsamplingScale);
+        glowTexture = glow.draw(p.device, p.commandList, p.texture, float(p.textureWidth), float(p.textureHeight),
+            float(picture.x), float(picture.y), float(p.vi->gamma()));
+    }
+
     void VIRenderer::render(const RenderParams &p) {
         // Invalid explicit regions must never expose the other player's view.
         if (p.outputRegion.enabled && !wr64PresentRegionValid(p.outputRegion)) return;
@@ -80,6 +91,7 @@ namespace RT64 {
         }
 
         descriptorSet->setTexture(descriptorSet->gInput, p.texture, RenderTextureLayout::SHADER_READ);
+        descriptorSet->setTexture(descriptorSet->gGlow, glowTexture != nullptr ? glowTexture : p.texture, RenderTextureLayout::SHADER_READ);
 
         static const char *presentationCropValue = std::getenv("WR64_PRESENTATION_CROP");
         static bool presentationCropParsed = false;
@@ -219,6 +231,16 @@ namespace RT64 {
             wr64CurrentStrike().light(rainClock - 70, wr64FlashStyle.load(std::memory_order_relaxed));
         // Starts over every ten minutes to stay exact.
         pushConstants.wr64RainTime = float(rainClock % 600000) / 1000.0f;
+
+        const Wr64Grade grade = wr64CourseGrade(lookFade.course);
+        pushConstants.wr64Glow = glowTexture != nullptr ? 0.55f * lookLevel * wr64GlowSetting.get(lookFade.course) *
+            // Drake Lake's bright sky would lay a veil over its shores.
+            (lookFade.course == 4u ? 1.0f - 0.55f * wr64WaterMoodStrength(4u) : 1.0f) : 0.0f;
+        pushConstants.wr64Grade = lookLevel * wr64GradeSetting.get(lookFade.course);
+        pushConstants.wr64DarkR = grade.dark[0]; pushConstants.wr64DarkG = grade.dark[1]; pushConstants.wr64DarkB = grade.dark[2];
+        pushConstants.wr64BrightR = grade.bright[0]; pushConstants.wr64BrightG = grade.bright[1]; pushConstants.wr64BrightB = grade.bright[2];
+        pushConstants.wr64Saturation = grade.saturation;
+        pushConstants.wr64Contrast = grade.contrast;
 
         p.commandList->setPipeline(shader->pipeline.get());
         p.commandList->setGraphicsPipelineLayout(shader->pipelineLayout.get());

@@ -35,6 +35,8 @@ namespace RT64 {
         wr64WaterDetailDelta = 0.0f;
         wr64Wake = {};
         wr64OceanFoam.reset();
+        wr64VolumeClouds = 0;
+        wr64VolumeFlash = {};
         wr64RasterShadowDistanceMode = 0;
         wr64RasterReflectionScope = false;
         wr64RasterReflectionPlaneY = 0.0f;

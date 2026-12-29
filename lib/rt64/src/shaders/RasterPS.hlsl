@@ -12,6 +12,8 @@
 #include "Random.hlsli"
 #include "TextureSampler.hlsli"
 #include "Wr64Clouds.hlsli"
+#include "Wr64VolumeClouds.hlsli"
+#include "Wr64Spray.hlsli"
 
 [[vk::push_constant]] ConstantBuffer<RasterParams> gConstants : register(b0, space0);
 
@@ -149,7 +151,12 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
     }
     
     const float skyU = instanceRDPParams[instanceIndex].wr64SkyU;
-    [branch] if (skyU != 0.0f && skyU > WR64_SKY_BACKDROP)
+    // Clouds with depth replace the flat layer. The storm's are part of the
+    // backdrop; others keep their place in front of the sun.
+    const bool volumeLayer = skyU != 0.0f && skyU > WR64_SKY_BACKDROP && FbParams.wr64CloudShown > 0.0f;
+    if (volumeLayer && FbParams.wr64CloudShown < 1.5f) return false;
+    if (volumeLayer) texVal0 = 1.0f;
+    else [branch] if (skyU != 0.0f && skyU > WR64_SKY_BACKDROP)
         texVal0 = wr64Clouds(texVal0, vertexUV, float2(skyU - 0.5f, instanceRDPParams[instanceIndex].wr64SkyV),
             max(length(ddxVertexUV), length(ddyVertexUV)));
     
@@ -190,6 +197,12 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
     ccInputs.K4 = (instanceRDPParams[instanceIndex].convertK[4] / 255.0f);
     ccInputs.K5 = (instanceRDPParams[instanceIndex].convertK[5] / 255.0f);
     colorCombiner.run(ccInputs, combinerColor, alphaCompareValue);
+    [branch] if (instanceRDPParams[instanceIndex].wr64Spray > 0.0f)
+        wr64Spray(instanceRDPParams[instanceIndex].wr64Spray, vertexUV, vertexPosition.xy, shadeColor.a,
+            max(length(ddxVertexUV), length(ddyVertexUV)), combinerColor);
+    [branch] if (gConstants.padding.z == WR64_SOFT_SPRAY_TAG)
+        combinerColor.a *= wr64SpraySoft(vertexPosition, sampleBackgroundDepth(int2(vertexPosition.xy), 1U << renderFlagSampleCount(rp.flags)),
+            instanceRDPParams[instanceIndex].wr64SkyU, instanceRDPParams[instanceIndex].wr64SkyV);
 
     // The Dolphin disk's native combiner ignores primitive alpha. Fade the
     // combined alpha instead, before its existing alpha compare and blender.
@@ -250,9 +263,17 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
     if (skyU <= WR64_SKY_BACKDROP && skyU > -1.5e9f) resultColor.rgb = wr64Backdrop(resultColor.rgb, vertexPosition.xy);
     const float shade = instanceRDPParams[instanceIndex].wr64Shade;
     if (shade > 0.0f) {
+        const float3 dry = resultColor.rgb;
         resultColor.rgb *= wr64StormTint(shade);
+        // Spray has the gray of the clouds, not the violet of its tile.
+        if (instanceRDPParams[instanceIndex].wr64Spray > 0.0f)
+            resultColor.rgb = dot(dry, float3(0.3f, 0.5f, 0.2f)) * shade * float3(0.90f, 1.0f, 1.05f);
         [branch] if (skyU != 0.0f && skyU > WR64_SKY_BACKDROP) resultColor.rgb += wr64StormGap(vertexUV, float2(skyU - 0.5f, instanceRDPParams[instanceIndex].wr64SkyV));
     }
+    [branch] if (skyU == WR64_SKY_BACKDROP && FbParams.wr64CloudShown == 1.0f)
+        resultColor.rgb = wr64VolumeSky(wr64VolumeView(vertexPosition.xy), resultColor.rgb);
+    else [branch] if (volumeLayer)
+        resultColor = wr64VolumeLayer(wr64VolumeView(vertexPosition.xy), resultColor.a);
     [branch] if (skyU != 0.0f && skyU >= WR64_SKY_BACKDROP && instanceRDPParams[instanceIndex].keyScale.x >= 1000.0f)
         resultColor.rgb += wr64Bolt(vertexPosition.xy, instanceRDPParams[instanceIndex].keyCenter, instanceRDPParams[instanceIndex].keyScale);
     resultAlpha = 1.0f;

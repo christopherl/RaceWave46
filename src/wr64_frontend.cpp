@@ -54,6 +54,13 @@
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_cloud_coverage_settings.h"
 #include "common/rt64_wr64_sky_detail_settings.h"
+#include "common/rt64_wr64_volume_cloud_clock.h"
+#include "common/rt64_wr64_spray.h"
+#include "common/rt64_wr64_wind.h"
+#include "common/rt64_wr64_gloss.h"
+#include "common/rt64_wr64_relief.h"
+#include "common/rt64_wr64_shoreline.h"
+#include "common/rt64_wr64_picture_look.h"
 #include "common/rt64_wr64_rain.h"
 #include "common/rt64_wr64_lightning.h"
 #include "common/rt64_wr64_lens.h"
@@ -370,6 +377,21 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
         percent("lightning", "Lightning and Thunder",
             "Brings lightning to this course and thunder after it, the later the farther away it was. Higher values strike more often; 0% keeps the sky quiet. Lightning Flashes softens or removes the bright light. Purely visual and audible. Applies immediately.",
             100.0, 0.0, RT64::setWr64Lightning);
+        percent("glow", "Glow",
+            "Lets bright places of this course glow: sun, glitter, foam and lightning. 100% is the recommended strength; 0% turns it off. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
+            200.0, 0.0, RT64::setWr64Glow);
+        percent("color_grade", "Color Mood",
+            "Tunes the colors of the whole picture to the time of day and weather of this course. 0% keeps the usual colors. Purely visual. Applies immediately.",
+            100.0, 0.0, RT64::setWr64Grade);
+        percent("gloss", "Wet Gloss",
+            "Gives riders, craft and buoys of this course a wet shine that mirrors sky and sea, with beads of water. 100% is the recommended strength; 0% keeps the dry look. Not shown in two-player races. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
+            200.0, 0.0, RT64::setWr64Gloss);
+        percent("relief", "Surface Relief",
+            "Gives the stone, wood and metal of this course real depth: light picks out joints, grain, rivets and flakes of rust, and bare metal shines. Needs the Wave Race Scenery Textures mod and Raster Shadows. 100% is the recommended strength; 0% turns it off. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
+            200.0, 0.0, RT64::setWr64Relief);
+        percent("wet_shore", "Wet Shore",
+            "Soaks sand, rock and walls of this course where the water reaches them, and lets thin waves with a line of foam run up and drain again. Needs Raster Shadows. 100% is the recommended strength; 0% keeps the hard edge. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
+            200.0, 0.0, RT64::setWr64Shoreline);
         const std::string sky = course_water_option("sky_detail", course);
         enhancementsConfig.add_enum_option(sky, "Sky Detail" + suffix,
             "Enhanced replaces the repeating cloud texture of this course with computed clouds that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. Applies immediately.",
@@ -378,6 +400,35 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
             [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::setWr64SkyDetail(course, std::get<uint32_t>(value) == 1U);
+            });
+        const std::string clouds = course_water_option("volume_clouds", course);
+        enhancementsConfig.add_bool_option(clouds, "Volumetric Clouds" + suffix,
+            "Fills the sky of this course with clouds that have depth, drift with the wind and take the light of its sun or moon. In the Marine Fortress storm they are heavy and dark and light up from within when lightning strikes. Needs Enhanced Sky Detail, and is not shown in two-player races. Purely visual.\n\nRequires Direct3D 12. Applies immediately.", false);
+        enhancementsConfig.add_option_change_callback(clouds,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::wr64VolumeCloudSetting.set(course, std::get<bool>(value));
+            });
+        const std::string spray = course_water_option("spray", course);
+        enhancementsConfig.add_bool_option(spray, "Detailed Spray" + suffix,
+            "Turns the soft disks and bands of spray around the craft into torn mist and single drops. Purely visual. Applies immediately.", false);
+        enhancementsConfig.add_option_change_callback(spray,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::wr64SpraySetting.set(course, std::get<bool>(value));
+            });
+        if (course_has_option("wind", course))
+            percent("wind", "Wind",
+                "Lets the wind move the palms, trees, reeds and thatch of this course in slow gusts. Purely visual; waves and handling stay the same. 0% is the original look. Applies immediately.",
+                100.0, 0.0, [](uint32_t course, double value) { RT64::wr64WindSetting.set(course, float(value / 100.0)); });
+        if (!course_has_option("scenery_models", course)) continue;
+        const std::string models = course_water_option("scenery_models", course);
+        enhancementsConfig.add_bool_option(models, "Scenery Models" + suffix,
+            "Puts real models where the scenery is only painted on flat walls: the woods of Drake Lake, or the facades and quays of Sunset Bay. Purely visual; the course and its limits stay the same. Applies when the course loads.", false);
+        enhancementsConfig.add_option_change_callback(models,
+            [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                wr64::scenery_detail::set_enabled(course, std::get<bool>(value));
             });
     }
 }

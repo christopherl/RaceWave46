@@ -266,6 +266,8 @@ add_executable(WaveRace64Recompiled
     src/wr64_ghost_native.cpp
     src/wr64_rider_geometry.cpp
     src/wr64_rider_detail.cpp
+    src/wr64_scenery_geometry.cpp
+    src/wr64_scenery_detail.cpp
     src/wr64_ultrawide.cpp
     src/wr64_menu_layout.cpp
     src/wr64_watercraft_preview.cpp

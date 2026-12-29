@@ -7,7 +7,8 @@ cbuffer Wr64RasterShadowParams : register(b73, space0) {
     float4 wr64ShadowMapOptions; // inverse size, normalized bias, water/solid strength
     float4 wr64ShadowMapLight;   // direction toward light, enabled
     float4 wr64CourseSun;        // tint of lit scenery, strength
-    float4 wr64CourseShade;      // tint of scenery out of the sun
+    float4 wr64CourseShade;      // tint of scenery out of the sun, strength of the relief
+    float4 wr64Shore;            // calm water level, reach, darkness, foam; none without reach
 };
 #ifndef WR64_SHADOW_CAPTURE
 Texture2D<float> wr64ShadowMap : register(t74, space0);
@@ -31,16 +32,34 @@ float wr64RasterShadowCompare(int2 texel, float3 receiver, float2 depthGradient,
     return isfinite(depth) && depth < receiverDepth ? 1.0f : 0.0f;
 }
 
+// The four texels from origin on, in one read: x (0,1), y (1,1), z (1,0), w (0,0).
+float4 wr64RasterShadowCompare4(float2 origin, float3 receiver, float2 depthGradient, float2 size) {
+    const float4 x = origin.x + float4(0, 1, 1, 0), y = origin.y + float4(1, 1, 0, 0);
+    const float4 depth = receiver.z + depthGradient.x * ((x + 0.5f) / size.x - receiver.x) + depthGradient.y * ((y + 0.5f) / size.y - receiver.y);
+    const float4 map = wr64ShadowMap.GatherRed(gLinearClampClampSampler, (origin + 1.0f) / size);
+    return float4(map < depth) * float4(depth > 0.0f) * float4(depth < 1.0f) *
+        float4(x >= 0.0f) * float4(y >= 0.0f) * float4(x < size.x) * float4(y < size.y);
+}
+
 float wr64RasterShadowBilinear(float2 uv, float3 receiver, float2 depthGradient, uint width, uint height) {
     const float2 texel = uv * float2(width, height) - 0.5f;
-    const int2 origin = int2(floor(texel));
-    const float2 f = frac(texel);
+    const float2 origin = floor(texel), f = texel - origin;
     // Filter comparison results, never depth values: blended depths invent occluders.
-    const float a = lerp(wr64RasterShadowCompare(origin, receiver, depthGradient, width, height),
-        wr64RasterShadowCompare(origin + int2(1, 0), receiver, depthGradient, width, height), f.x);
-    const float b = lerp(wr64RasterShadowCompare(origin + int2(0, 1), receiver, depthGradient, width, height),
-        wr64RasterShadowCompare(origin + int2(1, 1), receiver, depthGradient, width, height), f.x);
-    return lerp(a, b, f.y);
+    const float4 hit = wr64RasterShadowCompare4(origin, receiver, depthGradient, float2(width, height));
+    return lerp(lerp(hit.w, hit.z, f.x), lerp(hit.x, hit.y, f.x), f.y);
+}
+
+// Three by three of the above, one texel apart: they share sixteen texels.
+float wr64RasterShadowNine(float2 uv, float3 receiver, float2 depthGradient, uint width, uint height) {
+    const float2 size = float2(width, height), texel = uv * size - 0.5f;
+    const float2 origin = floor(texel) - 1.0f, f = texel - floor(texel);
+    const float4 a = wr64RasterShadowCompare4(origin, receiver, depthGradient, size);
+    const float4 b = wr64RasterShadowCompare4(origin + float2(2, 0), receiver, depthGradient, size);
+    const float4 c = wr64RasterShadowCompare4(origin + float2(0, 2), receiver, depthGradient, size);
+    const float4 d = wr64RasterShadowCompare4(origin + float2(2, 2), receiver, depthGradient, size);
+    const float4 across = float4(1.0f - f.x, 1.0f, 1.0f, f.x), down = float4(1.0f - f.y, 1.0f, 1.0f, f.y);
+    return dot(down, float4(dot(across, float4(a.wz, b.wz)), dot(across, float4(a.xy, b.xy)),
+        dot(across, float4(c.wz, d.wz)), dot(across, float4(c.xy, d.xy))));
 }
 
 bool wr64RasterShadowPlaneGradient(float3 normal, out float2 gradient) {
@@ -97,13 +116,15 @@ float wr64RasterShadowCoverage(float3 worldPosition, float3 normal, bool water) 
         if (any13 == 0) return 0;
     }
     // Wider water filtering preserves the deliberately soft surface layer.
-    const float radius = water ? 2.5f : 1.0f;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            covered += wr64RasterShadowBilinear(uv + float2(x, y) * radius * invSize,
-                float3(uv, ndc.z - bias), depthGradient, width, height);
+    if (water) {
+        [unroll] for (int y = -1; y <= 1; ++y) {
+            [unroll] for (int x = -1; x <= 1; ++x) {
+                covered += wr64RasterShadowBilinear(uv + float2(x, y) * 2.5f * invSize,
+                    float3(uv, ndc.z - bias), depthGradient, width, height);
+            }
         }
     }
+    else covered = wr64RasterShadowNine(uv, float3(uv, ndc.z - bias), depthGradient, width, height);
     const float edge = min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y));
     return (covered / 9.0f) * saturate(edge / (8 * max(invSize.x, invSize.y)));
 }

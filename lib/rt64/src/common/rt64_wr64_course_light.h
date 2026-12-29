@@ -14,7 +14,7 @@ namespace RT64 {
         constexpr std::array<Wr64CourseSunlight, Wr64CourseCount> lights = {{
             { { 1.24f, 1.17f, 1.00f }, { 0.78f, 0.89f, 1.02f } }, // Dolphin Park: tropical noon
             { { 1.28f, 1.18f, 0.98f }, { 0.76f, 0.87f, 1.02f } }, // Sunny Beach: bright midday
-            { { 1.45f, 1.02f, 0.66f }, { 0.68f, 0.56f, 0.86f } }, // Sunset Bay: gold and violet
+            { { 1.45f, 1.02f, 0.66f }, { 0.78f, 0.62f, 0.68f } }, // Sunset Bay: gold and dusk
             { { 1.00f, 1.05f, 1.10f }, { 0.66f, 0.74f, 0.86f } }, // Marine Fortress: storm light
             { { 1.14f, 1.12f, 1.00f }, { 0.74f, 0.85f, 0.92f } }, // Drake Lake: pale morning
             { { 1.22f, 1.08f, 0.88f }, { 0.72f, 0.81f, 0.97f } }, // Port Blue: hazy harbor sun

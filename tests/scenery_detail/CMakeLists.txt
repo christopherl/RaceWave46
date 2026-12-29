@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wr64SceneryDetailTests LANGUAGES CXX)
+enable_testing()
+get_filename_component(WR64_ROOT "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+add_executable(wr64_scenery_detail_test scenery_detail_test.cpp "${WR64_ROOT}/src/wr64_scenery_geometry.cpp")
+target_compile_features(wr64_scenery_detail_test PRIVATE cxx_std_20)
+target_include_directories(wr64_scenery_detail_test PRIVATE "${WR64_ROOT}/include" "${WR64_ROOT}/lib/rt64/src")
+add_test(NAME scenery_detail COMMAND wr64_scenery_detail_test)

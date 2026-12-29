@@ -52,6 +52,7 @@ namespace RT64 {
         bool zUpd;
         bool cvgAdd;
         bool usesHDR;
+        int32_t depthBias = 0; // With a slope as well; pushes the depth away from the viewer.
         std::vector<RenderSpecConstant> specConstants;
         RenderMultisampling multisampling;
     };

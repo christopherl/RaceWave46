@@ -28,12 +28,8 @@ float4 wr64SampleRasterSky(float3 direction) {
     return lerp(a, b, f.y);
 }
 
-void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
-    float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
-    float3 worldPosition : TEXCOORD1, float4 surfaceNormalCrest : TEXCOORD2,
-    bool frontFace : SV_IsFrontFace,
-    WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
-    WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
+void wr64WaterPixel(float4 position, float2 uv, float4 smoothColor, float4 flatColor, float3 worldPosition,
+    float4 surfaceNormalCrest, bool frontFace, out float4 pixelColor, out float4 pixelAlpha) {
     const Wr64WaterDetail detail = wr64WaterDetail(worldPosition, surfaceNormalCrest.w);
     if (wr64WaterCovered(position, worldPosition)) discard;
     const float3 reflectionNormal = surfaceNormalCrest.xyz;
@@ -77,4 +73,14 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         pixelAlpha.a = combinedAlpha;
     }
     // Preserve pixelColor.a, which holds native coverage rather than opacity.
+}
+
+void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
+    float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
+    float3 worldPosition : TEXCOORD1, float4 surfaceNormalCrest : TEXCOORD2,
+    bool frontFace : SV_IsFrontFace,
+    WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
+    WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
+    wr64WaterPixel(position, uv, smoothColor, flatColor, worldPosition, surfaceNormalCrest, frontFace, pixelColor, pixelAlpha);
+    pixelAlpha.a *= wr64WaterEdge(position, worldPosition);
 }

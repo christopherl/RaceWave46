@@ -10,9 +10,10 @@ namespace RT64 {
         float options[4]{}; // inverse map size, normalized depth bias, water/solid strength
         float light[4]{};   // world direction toward the light, enabled
         float sun[4]{};     // tint of lit scenery, strength
-        float shade[4]{};   // tint of scenery out of the sun
+        float shade[4]{};   // tint of scenery out of the sun, strength of the relief
+        float shore[4]{};   // calm water level, reach, darkness, foam
     };
-    static_assert(sizeof(Wr64RasterShadowParams) == 128);
+    static_assert(sizeof(Wr64RasterShadowParams) == 144);
 
     enum class Wr64RasterShadowWaterMode { Native, RasterSky, RTObjects, RTSky, RTObjectsRasterSky, RTSkyOnly };
     class Wr64RasterShadowPipelineCache;
@@ -29,6 +30,7 @@ namespace RT64 {
         const RenderPipeline *nativeWater(bool compare, bool write, bool coverageAdd);
         const RenderPipeline *world(bool compare, bool write, bool coverageAdd,
             bool culling, bool NoN, bool alphaBlend);
+        const RenderPipeline *worldDepth(bool culling, bool NoN); // Depth only, ahead of world().
         Wr64RTPrewarmStatus prewarm();
         void waitForPending();
         void reset(); // GPU users and the old pipeline layout must be idle.

@@ -836,6 +836,10 @@ static constexpr int32_t Wr64PresentDrainFrames = 1;
                         RenderTextureBarrier(texture, RenderTextureLayout::PRESENT));
                 }
                 
+                if (renderParams.texture != nullptr) {
+                    commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(renderParams.texture, RenderTextureLayout::SHADER_READ));
+                    viRenderer->prepareLook(renderParams);
+                }
                 commandList->setFramebuffer(swapChainFramebuffer);
                 commandList->clearColor();
 

@@ -317,6 +317,10 @@ namespace RT64 {
         pipelineDesc.depthFunction = c.zCmp ? RenderComparisonFunction::LESS : RenderComparisonFunction::ALWAYS;
         pipelineDesc.depthWriteEnabled = c.zUpd;
         pipelineDesc.depthTargetFormat = RenderFormat::D32_FLOAT;
+        if (c.depthBias != 0) {
+            pipelineDesc.depthBias = c.depthBias;
+            pipelineDesc.slopeScaledDepthBias = 1.0f;
+        }
         pipelineDesc.multisampling = c.multisampling;
         pipelineDesc.inputSlots = RasterInputSlots;
         pipelineDesc.inputSlotsCount = uint32_t(std::size(RasterInputSlots));

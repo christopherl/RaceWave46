@@ -335,6 +335,9 @@ set (SOURCES
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_sky.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_shadow.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_ripple_maps.cpp"
+    "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_volume_clouds.cpp"
+    "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_glow.cpp"
+    "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_gloss.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_reflection.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_water_depth.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_motion_blur.cpp"
@@ -546,6 +549,10 @@ if (WIN32)
     build_shader_dxil(rt64 "src/shaders/Wr64WaterCurveGS.hlsl" "${DXC_GS_OPTS}")
     # Optional sky-only reflections use ordinary raster shaders, without DXR.
     build_shader_dxil(rt64 "src/shaders/Wr64RasterSkyCapturePS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64VolumeCloudsPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64GlowPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64GlossVS.hlsl" "${DXC_VS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64GlossPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterSkyWaterPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64WaterDetailPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64WaterDetailPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64WaterDetailPSMS.hlsl" "-D MULTISAMPLING")

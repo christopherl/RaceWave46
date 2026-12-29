@@ -35,8 +35,10 @@
 #include "rt64_wr64_raster_sky.h"
 #include "rt64_wr64_raster_shadow.h"
 #include "rt64_wr64_ripple_maps.h"
+#include "rt64_wr64_volume_clouds.h"
 #include "rt64_wr64_raster_reflection.h"
 #include "rt64_wr64_water_depth.h"
+#include "rt64_wr64_gloss.h"
 #include "rt64_wr64_motion_blur.h"
 
 #if RT_ENABLED
@@ -140,6 +142,8 @@ namespace RT64 {
         };
         Wr64WaterFoamMap wr64FoamMap;
         Wr64RippleMaps wr64RippleMaps;
+        Wr64VolumeClouds wr64VolumeClouds;
+        uint32_t wr64VolumeFramebuffer = UINT32_MAX; // Whose parameters this frame's clouds use.
         uint64_t wr64FoamWorkload = UINT64_MAX;
         double wr64CapDrift = 0.0;
         struct Wr64RTParams {
@@ -241,11 +245,14 @@ namespace RT64 {
             std::vector<Wr64RTFenceProxy> fenceProxies;
             std::vector<uint32_t> waterDraws;
             bool stormWater = false;
+            float waterEdge = 0.0f; // How softly water ends on the ground below it.
             const RenderPipeline *layeredWater = nullptr; // Draws the nearest water depth, if set.
             std::vector<const RenderPipeline *> nativeWaterPipelines;
             std::vector<uint32_t> shoreDraws;
             std::vector<uint32_t> aoOnlyDraws;
             std::vector<const RenderPipeline *> nativeShorePipelines;
+            std::vector<std::pair<uint32_t, const RenderPipeline *>> worldDepthDraws; // Solid scenery that leaves its depth first.
+            bool worldDepthDrawn = false;
             uint32_t arrowShadowExclusions = 0;
             uint32_t letterShadowExclusions = 0;
             uint32_t shoreSelected = 0;
@@ -274,6 +281,9 @@ namespace RT64 {
         Wr64RasterShadowPipelines wr64RasterShadowPipelines;
         Wr64RasterReflectionPipelines wr64RasterReflectionPipelines;
         Wr64WaterDepthPipeline wr64WaterDepthPipeline;
+        Wr64GlossPipeline wr64GlossPipeline;
+        const RenderPipeline *wr64GlossReady = nullptr; // This frame, while a course is shown.
+        uint32_t wr64GlossFramebuffer = UINT32_MAX;
         Wr64RTWorldShadowPipelines wr64RTWorldShadowPipelines;
         Wr64MotionBlur wr64MotionBlur;
         struct Wr64MotionDrawParams {
@@ -379,7 +389,7 @@ namespace RT64 {
         uint32_t getTextureIndex(RenderTarget *renderTarget);
         uint32_t getTextureIndex(const FramebufferManager::TileCopy &tileCopy);
         void updateMultisampling();
-        void prepareWr64WaterDepth(RenderWorker *worker, Framebuffer &framebuffer, const RenderTarget *depthTarget);
+        void prepareWr64WaterDepth(RenderWorker *worker, Framebuffer &framebuffer, const RenderTarget *depthTarget, bool copied);
         void updateShaderDescriptorSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers, bool raytracingEnabled);
         void updateRSPSmoothNormalSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers);
         void updateRSPVertexTestZSet(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers);

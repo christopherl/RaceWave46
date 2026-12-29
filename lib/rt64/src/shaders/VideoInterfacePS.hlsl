@@ -40,6 +40,7 @@ float4 PixelAntialiasing(float2 uv) {
 
 #if !defined(WR64_BOOT_LOGO)
 #include "Wr64Lens.hlsli"
+#include "Wr64PictureLook.hlsli"
 #endif
 
 float4 wr64Picture(float2 uv) {
@@ -84,6 +85,7 @@ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET
         const float dark = saturate(1.0f - max(color.r, max(color.g, color.b)));
         color.rgb = saturate(color.rgb * (1.0f + flash * dark * float3(2.3f, 2.6f, 3.0f)) + flash * dark * float3(0.035f, 0.045f, 0.065f));
     }
+    color.rgb = wr64PictureLook(uv, saturate(color.rgb));
     return color;
 #endif
 }

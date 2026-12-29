@@ -6,8 +6,11 @@
 #include "common/rt64_wr64_menu_projection.h"
 #include "common/rt64_wr64_rt_preview.h"
 #include "common/rt64_wr64_sky_bracket.h"
+#include "common/rt64_wr64_wind.h"
 
 #include <cassert>
+#include <chrono>
+#include <cstring>
 
 #include "../include/rt64_extended_gbi.h"
 #include "common/rt64_common.h"
@@ -870,6 +873,25 @@ namespace RT64 {
         readExtendedVertexSegment<3, vertexSize>(rdramAddress, dstIndex, dstMax, globalIndex, G_EX_VERTEX_POSITION, posFloats);
         readExtendedVertexSegment<3, vertexSize>(rdramAddress, dstIndex, dstMax, globalIndex, G_EX_VERTEX_VELOCITY, velFloats);
 
+        for (uint32_t i = dstIndex; i < dstMax; i++) {
+            if (!wr64WindMoves(vertices[i].flag, segmentedAddress)) continue;
+            uint32_t course = 0;
+            std::memcpy(&course, state->RDRAM + 0xD8170, sizeof(course));
+            const float force = wr64WindSetting.get(course) * wr64WindForce(course);
+            if (force <= 0.0f) break;
+            static Wr64WindClock clock;
+            clock.advance(state->workloadId + 1, uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count()));
+            // The renderer fills in the pictures between two steps by the velocity.
+            const auto now = wr64WindOffset(vertices[i].flag, vertices[i].x, vertices[i].y, vertices[i].z, clock.now(), force);
+            const auto before = wr64WindOffset(vertices[i].flag, vertices[i].x, vertices[i].y, vertices[i].z, clock.before(), force);
+            const size_t first = size_t(globalIndex + (i - dstIndex)) * 3;
+            for (size_t axis = 0; axis < 3; axis++) {
+                posFloats[first + axis] += now[axis];
+                velFloats[first + axis] += now[axis] - before[axis];
+            }
+        }
+
         uint32_t floatIndex = globalIndex * 3;
         for (uint32_t i = dstIndex; i < dstMax; i++) {
             const hlslpp::float4 tfPos = hlslpp::mul(hlslpp::float4(posFloats[floatIndex + 0], posFloats[floatIndex + 1], posFloats[floatIndex + 2], 1.0f), mvp);
@@ -1002,6 +1024,21 @@ namespace RT64 {
         }
     }
     
+    // Whether the first vertices, the corners of a box, all lie beyond the same
+    // side of the view. Generous, for wide screens and the motion between two
+    // pictures, and for shadows that reach into view.
+    bool RSP::wr64BoxHidden(uint32_t count) {
+        const auto &posTransformed = state->ext.workloadQueue->workloads[state->ext.workloadQueue->writeCursor].drawData.posTransformed;
+        constexpr float Wide = 2.4f, High = 1.8f, Near = 300.0f;
+        uint32_t beyond = 0x1F;
+        for (uint32_t i = 0; i < count && beyond != 0; i++) {
+            const hlslpp::float4 &p = posTransformed[indices[i]];
+            const float x = p.x, y = p.y, w = float(p.w) + Near;
+            beyond &= (x < -Wide * w ? 1U : 0U) | (x > Wide * w ? 2U : 0U) | (y < -High * w ? 4U : 0U) | (y > High * w ? 8U : 0U) | (w < 0.0f ? 16U : 0U);
+        }
+        return beyond != 0;
+    }
+
     void RSP::branchZ(uint32_t branchDl, uint16_t vtxIndex, uint32_t zValue, DisplayList **dl) {
         const bool forceBranch = state->ext.enhancementConfig->f3dex.forceBranch || extended.forceBranch;
         const int workloadCursor = state->ext.workloadQueue->writeCursor;

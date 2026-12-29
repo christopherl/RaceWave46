@@ -10,6 +10,11 @@
 // padding.y = float opacity loss bits when padding.z has this tag. Other
 // pipelines have independent lane meanings (motion mask uses tag 1).
 #define WR64_DOLPHIN_SUN_FADE_TAG 0x44505346u
+// padding.y = how softly water ends on what is below it when padding.z has this
+// tag; the first texture of the framebuffer set is then the depth of the scene.
+#define WR64_WATER_EDGE_TAG 0x57454447u
+// Spray whose framebuffer set holds the readable depth of the scene.
+#define WR64_SOFT_SPRAY_TAG 0x53505259u
 
 #ifdef HLSL_CPU
 namespace interop {

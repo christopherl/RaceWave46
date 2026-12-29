@@ -30,8 +30,8 @@
 
 namespace RT64 {
     class Wr64RasterShadowPipelineCache {
-        static constexpr size_t MaxConfigurations = 32, KeysPerConfiguration = 73;
-        static constexpr uint32_t CaptureKey = 72;
+        static constexpr size_t MaxConfigurations = 32, KeysPerConfiguration = 77;
+        static constexpr uint32_t CaptureKey = 72, DepthKey = 73; // Depth: with and without culling and near clip.
         struct Configuration {
             size_t slot = 0;
             RenderDevice *device = nullptr;
@@ -120,6 +120,19 @@ namespace RT64 {
                             d.depthClipEnabled = true; d.cullMode = RenderCullMode::NONE;
                             d.primitiveTopology = RenderPrimitiveTopology::TRIANGLE_LIST;
                             result->pipeline = c->device->createGraphicsPipeline(d);
+                        }
+                        else if (variant >= DepthKey) {
+                            // The same vertices as the world, a little farther away, so
+                            // that the surface itself still passes its own test.
+                            PipelineCreation p{};
+                            p.device = c->device; p.pipelineLayout = c->layout;
+                            p.vertexShader = c->worldVS.get();
+                            p.zCmp = p.zUpd = true;
+                            p.culling = ((variant - DepthKey) & 1) != 0;
+                            p.NoN = ((variant - DepthKey) & 2) != 0;
+                            p.usesHDR = c->hdr; p.multisampling = c->samples;
+                            p.depthBias = 64;
+                            result->pipeline = RasterShader::createPipeline(p);
                         }
                         else {
                             const bool world = variant >= 8;
@@ -221,6 +234,9 @@ namespace RT64 {
     const RenderPipeline *Wr64RasterShadowPipelines::world(bool compare, bool write, bool coverage, bool culling, bool NoN, bool alphaBlend) {
         return cache_->get(8 + (uint32_t(compare) | (uint32_t(write) << 1) | (uint32_t(coverage) << 2) |
             (uint32_t(culling) << 3) | (uint32_t(NoN) << 4) | (uint32_t(alphaBlend) << 5)));
+    }
+    const RenderPipeline *Wr64RasterShadowPipelines::worldDepth(bool culling, bool NoN) {
+        return cache_->get(73 + (uint32_t(culling) | (uint32_t(NoN) << 1)));
     }
     Wr64RTPrewarmStatus Wr64RasterShadowPipelines::prewarm() { return cache_->prewarm(); }
     void Wr64RasterShadowPipelines::waitForPending() { cache_->waitForPending(); }

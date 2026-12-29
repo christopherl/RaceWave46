@@ -36,6 +36,8 @@ namespace RT64 {
                 interop::float2 screenScale;
                 interop::float2 screenOffset;
                 float wr64DolphinSunOpacityLoss;
+                bool wr64Spray; // Fades towards the solid things behind it.
+                bool wr64Gloss; // A lit model that gets a wet film.
                 RenderRect scissor;
                 uint32_t indexStart;
                 uint32_t faceCount;

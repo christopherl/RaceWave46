@@ -2,6 +2,11 @@
 // RT64
 //
 
+#include "common/rt64_wr64_gloss.h"
+#include "common/rt64_wr64_relief.h"
+#include "common/rt64_wr64_shoreline.h"
+#include "common/rt64_wr64_rain.h"
+#include "common/rt64_wr64_lens.h"
 #include "../../../../include/wr64_diagnostic_policy.h"
 
 #include "rt64_framebuffer_renderer.h"
@@ -348,6 +353,8 @@ namespace RT64 {
         wr64RasterShadowPipelines.waitForPending();
         wr64RasterReflectionPipelines.waitForPending();
         wr64WaterDepthPipeline.waitForPending();
+        wr64GlossPipeline.waitForPending();
+        wr64VolumeClouds.waitForPending();
         wr64RTWorldShadowPipelines.waitForPending();
         wr64MotionBlur.waitForPending();
         for (auto &view : wr64RTViews) if (view.skyCaptureFile) std::fclose(view.skyCaptureFile);
@@ -365,6 +372,9 @@ namespace RT64 {
         wr64RasterShadowPipelines.reset();
         wr64RasterReflectionPipelines.reset();
         wr64WaterDepthPipeline.reset();
+        wr64GlossPipeline.reset();
+        wr64GlossReady = nullptr;
+        wr64VolumeClouds.reset();
         wr64RTWorldShadowPipelines.reset();
         wr64MotionBlur.reset();
         rendererPipelineLayout = nullptr;
@@ -509,11 +519,14 @@ namespace RT64 {
             rt->fenceProxies.clear();
             rt->waterDraws.clear();
             rt->stormWater = false;
+            rt->waterEdge = 0.0f;
             rt->layeredWater = nullptr;
             rt->nativeWaterPipelines.clear();
             rt->shoreDraws.clear();
             rt->aoOnlyDraws.clear();
             rt->nativeShorePipelines.clear();
+            rt->worldDepthDraws.clear();
+            rt->worldDepthDrawn = false;
             rt->arrowShadowExclusions = 0;
             rt->letterShadowExclusions = 0;
             rt->shoreSelected = 0;
@@ -546,6 +559,9 @@ namespace RT64 {
         frameParams.viewUbershaders = ubershadersVisible;
         frameParams.ditherNoiseStrength = ditherNoiseStrength;
         framebufferCount = 0;
+        wr64VolumeFramebuffer = UINT32_MAX;
+        wr64GlossFramebuffer = UINT32_MAX;
+        wr64GlossReady = nullptr;
 
         // Create dummy color target if it hasn't been created yet.
         if (dummyColorTarget == nullptr) {
@@ -823,6 +839,12 @@ namespace RT64 {
         }
 #   endif
 
+        const auto bindVolumeClouds = [this](FramebufferRendererDescriptorCommonSet &set) {
+            set.setTexture(set.wr64VolumeClouds[0], wr64VolumeClouds.older(), RenderTextureLayout::SHADER_READ);
+            set.setTexture(set.wr64VolumeClouds[1], wr64VolumeClouds.newer(), RenderTextureLayout::SHADER_READ);
+            set.setTexture(set.wr64VolumeClouds[2], wr64VolumeClouds.noiseTexture(), RenderTextureLayout::SHADER_READ);
+        };
+        if (wr64VolumeFramebuffer != UINT32_MAX) bindVolumeClouds(*descCommonSet);
         for (auto &view : wr64RTViews) {
             auto *rt = &view;
             if (rt->prepared) {
@@ -844,11 +866,14 @@ namespace RT64 {
                         rt->rasterReflectionTarget.color(), RenderTextureLayout::SHADER_READ);
                 }
                 rt->descriptor->setBuffer(rt->descriptor->RtParams, rt->paramsBuffer.get(), sizeof(Wr64RTParams));
+                if (wr64VolumeFramebuffer != UINT32_MAX) bindVolumeClouds(*rt->descriptor);
                 for (uint32_t i = 0; i < Wr64RippleSpectrum::Cascades; ++i)
                     rt->descriptor->setTexture(rt->descriptor->wr64Ripples[i], wr64RippleMaps.texture(i), RenderTextureLayout::SHADER_READ);
                 if (!rt->rasterReflections && !rt->rasterSky && !rt->raySkyOnly && rt->skyScopeSeen && rt->skyCaptureBuffer)
                     rt->descriptor->setBuffer(rt->descriptor->wr64SkyCapture, rt->skyCaptureBuffer.get(), Wr64SkyCaptureBytes);
                 rt->descriptor->setBuffer(rt->descriptor->posBuffer, outputBuffers->worldPosBuffer.buffer.get(), outputBuffers->worldPosBuffer.allocatedSize);
+                if (wr64GlossReady != nullptr)
+                    rt->descriptor->setBuffer(rt->descriptor->normBuffer, outputBuffers->worldNormBuffer.buffer.get(), outputBuffers->worldNormBuffer.allocatedSize);
                 rt->descriptor->setBuffer(rt->descriptor->genTexCoordBuffer, outputBuffers->genTexCoordBuffer.buffer.get(), outputBuffers->genTexCoordBuffer.allocatedSize);
                 rt->descriptor->setBuffer(rt->descriptor->shadedColBuffer, outputBuffers->shadedColBuffer.buffer.get(), outputBuffers->shadedColBuffer.allocatedSize);
                 rt->descriptor->setBuffer(rt->descriptor->indexBuffer, drawBuffers->faceIndicesBuffer.get(), drawBuffers->faceIndicesBuffer.allocatedSize);
@@ -869,6 +894,10 @@ namespace RT64 {
                 rt->descriptor->setBuffer(rt->descriptor->GPUTiles, drawBuffers->gpuTilesBuffer.get(), RenderBufferStructuredView(sizeof(interop::GPUTile)));
                 rt->descriptor->setBuffer(rt->descriptor->DynamicRenderParams, drawBuffers->renderParamsBuffer.get(), RenderBufferStructuredView(sizeof(interop::RenderParams)));
             }
+        }
+        if (wr64GlossReady != nullptr) {
+            descCommonSet->setBuffer(descCommonSet->posBuffer, outputBuffers->worldPosBuffer.buffer.get(), outputBuffers->worldPosBuffer.allocatedSize);
+            descCommonSet->setBuffer(descCommonSet->normBuffer, outputBuffers->worldNormBuffer.buffer.get(), outputBuffers->worldNormBuffer.allocatedSize);
         }
         if (wr64MotionPrepared) {
             descCommonSet->setBuffer(descCommonSet->posBuffer, outputBuffers->worldPosBuffer.buffer.get(), outputBuffers->worldPosBuffer.allocatedSize);
@@ -1192,10 +1221,34 @@ namespace RT64 {
                     switchToDepthWrite();
                 }
 
+                if (!rt->worldDepthDrawn && !rt->worldDepthDraws.empty() && rt->worldDepthDraws.front().first == i && rt->prepared && !depthState) {
+                    rt->worldDepthDrawn = true;
+                    for (const auto &[index, pipeline] : rt->worldDepthDraws) {
+                        const auto &world = instanceDrawCallVector[index].triangles;
+                        if (world.scissor.isEmpty()) continue;
+                        interop::RasterParams params{};
+                        params.renderIndex = index;
+                        params.screenScale = world.screenScale;
+                        params.screenOffset = world.screenOffset;
+                        if (previousScissor != world.scissor) worker->commandList->setScissors(world.scissor);
+                        previousScissor = world.scissor;
+                        if (previousPipeline != pipeline) worker->commandList->setPipeline(pipeline);
+                        previousPipeline = pipeline;
+                        worker->commandList->setGraphicsPushConstants(0, &params);
+                        drawCallTriangles(instanceDrawCallVector[index]);
+                    }
+                }
+
+                // Spray fades where it meets a craft or a rider instead of cutting them.
+                const bool softSpray = triangles.wr64Spray && !depthWrite;
+                if (softSpray) switchToDepthRead();
+
                 const bool waterDraw = (rt->stormWater || rt->layeredWater != nullptr) && rt->prepared &&
                     framebuffer.wr64WaterDepth != nullptr && std::binary_search(rt->waterDraws.begin(), rt->waterDraws.end(), i);
                 if (waterDraw) {
                     if (rt->stormWater) switchToDepthWrite();
+                    // Read in place, without a copy. Water that writes depth keeps its hard edge.
+                    else if (rt->waterEdge > 0.0f && !depthWrite) switchToDepthRead();
                     if (wr64WaterDepthOwner != rt) {
                         wr64WaterDepthOwner = rt;
                         prepareWaterDepth(*rt);
@@ -1226,6 +1279,11 @@ namespace RT64 {
                 // HUD element, triangle, or the next workload's first draw.
                 rasterParams.padding.y = 0;
                 rasterParams.padding.z = 0;
+                if (waterDraw && rt->waterEdge > 0.0f && (rt->stormWater || depthState)) {
+                    std::memcpy(&rasterParams.padding.y, &rt->waterEdge, sizeof(float));
+                    rasterParams.padding.z = WR64_WATER_EDGE_TAG;
+                }
+                if (softSpray && depthState && !waterDraw) rasterParams.padding.z = WR64_SOFT_SPRAY_TAG;
                 if (triangles.wr64DolphinSunOpacityLoss > 0.0f) {
                     std::memcpy(&rasterParams.padding.y, &triangles.wr64DolphinSunOpacityLoss, sizeof(float));
                     rasterParams.padding.z = WR64_DOLPHIN_SUN_FADE_TAG;
@@ -1234,6 +1292,11 @@ namespace RT64 {
 
                 drawCallTriangles(drawCall);
                 wr64SunOutputIssued(i, false);
+                if (triangles.wr64Gloss && wr64GlossReady != nullptr) {
+                    worker->commandList->setPipeline(wr64GlossReady);
+                    drawCallTriangles(drawCall);
+                    previousPipeline = nullptr;
+                }
 
                 // Simulate dither noise.
                 if (triangles.postBlendDitherNoise) {
@@ -1305,7 +1368,7 @@ namespace RT64 {
         }
     }
 
-    void FramebufferRenderer::prepareWr64WaterDepth(RenderWorker *worker, Framebuffer &framebuffer, const RenderTarget *depthTarget) {
+    void FramebufferRenderer::prepareWr64WaterDepth(RenderWorker *worker, Framebuffer &framebuffer, const RenderTarget *depthTarget, bool copied) {
         // The previous submission has finished here, as for the motion blur.
         if (!depthTarget || !depthTarget->texture || depthTarget->width == 0 || depthTarget->height == 0) return;
         if (!framebuffer.wr64WaterDepth || framebuffer.wr64WaterDepthWidth != depthTarget->width || framebuffer.wr64WaterDepthHeight != depthTarget->height) {
@@ -1324,7 +1387,10 @@ namespace RT64 {
         // Rasterized water does not sample the color behind it.
         auto &set = *framebuffer.wr64WaterDepthSet;
         set.setBuffer(set.FbParams, framebuffer.paramsBuffer.get(), sizeof(interop::FramebufferParams));
-        set.setTexture(set.gBackgroundColor, dummyColorTarget.get(), RenderTextureLayout::SHADER_READ, dummyColorTargetView.get());
+        // Its place takes the depth of the scene; in a storm that is the copy.
+        const bool scene = !copied && depthTarget->textureView;
+        set.setTexture(set.gBackgroundColor, scene ? depthTarget->texture.get() : framebuffer.wr64WaterDepth.get(), RenderTextureLayout::DEPTH_READ,
+            scene ? depthTarget->textureView.get() : framebuffer.wr64WaterDepthView.get());
         set.setTexture(set.gBackgroundDepth, framebuffer.wr64WaterDepth.get(), RenderTextureLayout::DEPTH_READ, framebuffer.wr64WaterDepthView.get());
     }
 
@@ -1893,6 +1959,16 @@ namespace RT64 {
 
         wr64RippleMaps.record(worker);
 
+        if (wr64VolumeFramebuffer < framebufferCount) {
+            wr64VolumeClouds.begin(worker);
+            worker->commandList->setGraphicsPipelineLayout(rendererPipelineLayout);
+            worker->commandList->setGraphicsDescriptorSet(descCommonSet->get(), 0);
+            worker->commandList->setGraphicsDescriptorSet(descTextureSet->get(), 1);
+            worker->commandList->setGraphicsDescriptorSet(descTextureSet->get(), 2);
+            worker->commandList->setGraphicsDescriptorSet(framebufferVector[wr64VolumeFramebuffer].descDummyFbSet->get(), 3);
+            wr64VolumeClouds.draw(worker);
+        }
+
         for (auto &view : wr64RTViews) {
             auto *rt = &view;
             if (rt->prepared && !rt->rasterReflections && !rt->rasterSky && !rt->raySkyOnly && rt->skyScopeSeen && rt->skyCaptureBuffer) {
@@ -2296,11 +2372,113 @@ namespace RT64 {
         fbParams.resolution = { p.targetWidth / p.resolutionScale.x, p.targetHeight / p.resolutionScale.y };
         fbParams.resolutionScale = p.resolutionScale;
         fbParams.horizontalMisalignment = p.horizontalMisalignment;
+        fbParams.wr64CloudShown = 0.0f;
+        fbParams.wr64CloudShape = { 0.0f, 0.0f, 0.0f, 0.0f }; // Stays so for the storm, also while its first picture is drawn.
+        // The camera the sky is drawn with, as presented.
+        const auto wr64FindSkyView = [&p]() {
+            const FramebufferPair &pair = p.curWorkload->fbPairs[p.fbPairIndex];
+            for (uint32_t i = 0; i < pair.projectionCount; ++i) {
+                const Projection &projection = pair.projections[i];
+                if (projection.type != Projection::Type::Perspective) continue;
+                for (uint32_t j = 0; j < projection.gameCallCount; ++j) {
+                    const auto &call = projection.gameCalls[j].callDesc;
+                    if (wr64RTBackdropSignature(call.triangleCount, call.colorCombiner.L, call.colorCombiner.H, call.otherMode.L, call.otherMode.H))
+                        return projection.transformsIndex;
+                }
+            }
+            return UINT32_MAX;
+        };
+        // Directions through the middle of the picture, its top and its side,
+        // from the authored projection and viewport.
+        const auto wr64SetCamera = [&p, &fbParams](uint32_t skyView) {
+            const DrawData &draw = p.curWorkload->drawData;
+            const auto &port = draw.rspViewports[skyView];
+            const hlslpp::float4x4 back = hlslpp::inverse(hlslpp::mul(draw.modViewTransforms[skyView], draw.projTransforms[skyView]));
+            const hlslpp::float3 eye = hlslpp::inverse(draw.modViewTransforms[skyView])[3].xyz;
+            const auto through = [&](float x, float y) {
+                const float across = (x - float(port.translate.x)) / std::max(std::abs(float(port.scale.x)), 1.0f);
+                const float up = (float(port.translate.y) - y) / std::max(std::abs(float(port.scale.y)), 1.0f);
+                const hlslpp::float4 point = hlslpp::mul(hlslpp::float4(across, up, 0.9f, 1.0f), back);
+                return hlslpp::float3(point.xyz / point.w - eye);
+            };
+            const float middleX = float(port.translate.x);
+            const hlslpp::float3 middle = through(middleX, 120.0f);
+            const hlslpp::float3 side = through(middleX + 120.0f, 120.0f) - middle, top = through(middleX, 0.0f) - middle;
+            const float unit = 1.0f / std::max(float(hlslpp::length(middle)), 1e-6f);
+            fbParams.wr64CloudRight = hlslpp::float4(side * unit, 0.0f);
+            fbParams.wr64CloudUp = hlslpp::float4(top * unit, 0.0f);
+            fbParams.wr64CloudForward = hlslpp::float4(middle * unit, 0.0f);
+        };
+        // The sun or moon of the course, else the light on its riders.
+        const auto wr64TowardSun = [&p](uint32_t skyView) {
+            float x = 0.45f, y = 1.0f, z = 0.30f;
+            const auto &light = p.curWorkload->wr64RtShadowLight;
+            if (light.valid && light.toLight[1] > 0.0f) { x = light.toLight[0]; y = light.toLight[1]; z = light.toLight[2]; }
+            const auto &bodies = p.curWorkload->wr64RtCelestial;
+            for (uint32_t i = 0; i < bodies.count && i < bodies.bodies.size(); ++i) if (bodies.bodies[i].texture == 0) {
+                x = bodies.bodies[i].cosAzimuth; z = bodies.bodies[i].sinAzimuth;
+                y = bodies.bodies[i].heightPixels / (120.0f * std::max(std::abs(float(p.curWorkload->drawData.projTransforms[skyView][1][1])), 0.1f));
+            }
+            const float size = std::sqrt(x * x + y * y + z * z);
+            return std::isfinite(size) && size > 1e-4f ? hlslpp::float3(x / size, y / size, z / size) : hlslpp::float3(0.0f, 1.0f, 0.0f);
+        };
+        if (p.curWorkload->wr64VolumeClouds && !p.curWorkload->wr64RtTwoPlayerScope && wr64VolumeFramebuffer == UINT32_MAX) {
+            const DrawData &draw = p.curWorkload->drawData;
+            const uint32_t skyView = wr64FindSkyView();
+            if (skyView < draw.modViewTransforms.size() && skyView < draw.projTransforms.size() && skyView < draw.rspViewports.size() &&
+                wr64VolumeClouds.prepare(p.worker, p.rasterShaderCache->getGPUShaderUber()->pipelineLayout.get())) {
+                wr64SetCamera(skyView);
+                wr64VolumeFramebuffer = framebufferCount;
+                auto &clock = wr64VolumeClouds.clock;
+                const uint32_t course = p.curWorkload->wr64RtCourse, kind = p.curWorkload->wr64VolumeClouds;
+                clock.advance(wr64LensClock(), kind * 16 + course);
+                fbParams.wr64CloudShown = clock.shown ? float(kind) : 0.0f;
+                fbParams.wr64CloudBlend = clock.blend;
+                const float older = clock.age(clock.older), newer = clock.age(clock.newer);
+                fbParams.wr64CloudDrift = { float(clock.WindX) * older, float(clock.WindZ) * older, float(clock.WindX) * newer, float(clock.WindZ) * newer };
+                fbParams.wr64CloudWrite = { clock.writeX() + float(course) * 41.0f, clock.writeZ(), clock.writeGrowth(), 0.0f };
+                const auto &flash = p.curWorkload->wr64VolumeFlash;
+                fbParams.wr64CloudFlash = { flash[0], flash[1], flash[2], 0.0f };
+                if (kind == 2) {
+                    const auto &look = wr64VolumeCloudLook(course);
+                    fbParams.wr64CloudShape = { look.open, look.tall, look.thick, look.glow };
+                    fbParams.wr64CloudLit = { look.lit[0], look.lit[1], look.lit[2], 0.0f };
+                    fbParams.wr64CloudShade = { look.shade[0], look.shade[1], look.shade[2], 0.0f };
+                    fbParams.wr64CloudSun = hlslpp::float4(wr64TowardSun(skyView), 0.0f);
+                }
+            }
+        }
+        fbParams.wr64GlossEye = { 0.0f, 0.0f, 0.0f, 0.0f };
+        const uint32_t glossCourse = p.curWorkload->wr64RtCourse;
+        const float gloss = glossCourse < Wr64CourseCount ? wr64GlossSetting.get(glossCourse) : 0.0f;
+        // Folds and seams of the riders are drawn along with it.
+        const float folds = glossCourse < Wr64CourseCount ? wr64ReliefSetting.get(glossCourse) : 0.0f;
+        if ((gloss > 0.0f || folds > 0.0f) && !p.curWorkload->wr64RtTwoPlayerScope && wr64GlossFramebuffer == UINT32_MAX && p.fbStorage->colorTarget != nullptr) {
+            const DrawData &draw = p.curWorkload->drawData;
+            const uint32_t skyView = wr64FindSkyView();
+            if (skyView < draw.modViewTransforms.size()) {
+                wr64GlossReady = wr64GlossPipeline.get(p.worker->device, p.rasterShaderCache->getGPUShaderUber()->pipelineLayout.get(),
+                    p.fbStorage->colorTarget->multisampling, p.fbStorage->colorTarget->format);
+                wr64GlossFramebuffer = framebufferCount;
+                const hlslpp::float3 eye = hlslpp::inverse(draw.modViewTransforms[skyView])[3].xyz;
+                const auto scene = wr64GlossScene(glossCourse);
+                fbParams.wr64GlossEye = hlslpp::float4(eye, gloss);
+                float x = 0.45f, y = 1.0f, z = 0.30f;
+                const auto &light = p.curWorkload->wr64RtShadowLight;
+                if (light.valid && light.toLight[1] > 0.0f) { x = light.toLight[0]; y = light.toLight[1]; z = light.toLight[2]; }
+                const float size = std::max(std::sqrt(x * x + y * y + z * z), 1e-4f);
+                fbParams.wr64GlossSun = { x / size, y / size, z / size, scene.light };
+                fbParams.wr64GlossSky = { scene.sky[0], scene.sky[1], scene.sky[2], p.curWorkload->wr64VolumeFlash[0] * 0.5f };
+                fbParams.wr64GlossHorizon = { scene.horizon[0], scene.horizon[1], scene.horizon[2], folds };
+                fbParams.wr64GlossSea = { scene.sea[0], scene.sea[1], scene.sea[2], wr64Rain(glossCourse) > 0.0f ? 0.20f : 0.06f };
+            }
+        }
+        static_assert(sizeof(fbParams) == 272 && offsetof(interop::FramebufferParams, wr64CloudRight) == 32);
         framebufferCount++;
 
         while (framebufferCount > framebufferVector.size()) {
             framebufferVector.emplace_back();
-            framebufferVector.back().paramsBuffer = p.worker->device->createBuffer(RenderBufferDesc::UploadBuffer(256, RenderBufferFlag::CONSTANT));
+            framebufferVector.back().paramsBuffer = p.worker->device->createBuffer(RenderBufferDesc::UploadBuffer(512, RenderBufferFlag::CONSTANT));
             framebufferVector.back().descRealFbSet = std::make_unique<FramebufferRendererDescriptorFramebufferSet>(p.worker->device);
             framebufferVector.back().descDummyFbSet = std::make_unique<FramebufferRendererDescriptorFramebufferSet>(p.worker->device);
         }
@@ -2694,6 +2872,8 @@ namespace RT64 {
                 rt->params.waterDetail = { detailScope ? p.curWorkload->wr64WaterDetailStrength : 0.0f,
                     p.wr64WaterDetailSeconds, detailScope ? p.curWorkload->wr64WaterCurveAmount : 0.0f, 0.0f };
                 const auto wind = wr64WaterWind(p.curWorkload->wr64RtCourse);
+                rt->waterEdge = detailScope && !wr64RTMenuScope && wr64Shoreline(p.curWorkload->wr64RtCourse).soft ?
+                    std::min(wr64ShorelineSetting.get(p.curWorkload->wr64RtCourse), 1.0f) : 0.0f;
                 const uint32_t mood = detailScope && !wr64RTMenuScope ? wr64WaterMoodIndex(p.curWorkload->wr64RtCourse) : 0u;
                 rt->params.waterWind = { wind[0], wind[1], float(mood), mood ? wr64WaterMoodStrength(p.curWorkload->wr64RtCourse) : 0.0f };
                 if (detailScope && rtIndex == 0 && wr64FoamWorkload != p.curWorkload->workloadId) {
@@ -2850,6 +3030,15 @@ namespace RT64 {
                                 std::copy(sunlight.sun.begin(), sunlight.sun.end(), rt->rasterShadowParams.sun);
                                 std::copy(sunlight.shade.begin(), sunlight.shade.end(), rt->rasterShadowParams.shade);
                                 rt->rasterShadowParams.sun[3] = wr64CourseLightStrength(p.curWorkload->wr64RtCourse);
+                                rt->rasterShadowParams.shade[3] = p.curWorkload->wr64RtCourse < Wr64CourseCount ? wr64ReliefSetting.get(p.curWorkload->wr64RtCourse) : 0.0f;
+                                if (p.wr64RasterReflectionPlaneValid && p.curWorkload->wr64RtCourse < Wr64CourseCount) {
+                                    const float wetness = wr64ShorelineSetting.get(p.curWorkload->wr64RtCourse);
+                                    const Wr64Shoreline shore = wr64Shoreline(p.curWorkload->wr64RtCourse);
+                                    rt->rasterShadowParams.shore[0] = p.wr64RasterReflectionPlaneY;
+                                    rt->rasterShadowParams.shore[1] = wetness > 0.0f ? shore.reach : 0.0f;
+                                    rt->rasterShadowParams.shore[2] = std::min(shore.dark * wetness, 0.8f);
+                                    rt->rasterShadowParams.shore[3] = shore.foam * std::min(wetness, 1.1f);
+                                }
                             }
                         }
                     }
@@ -4404,6 +4593,16 @@ namespace RT64 {
                         triangles.faceCount = call.callDesc.triangleCount;
                         triangles.vertexTestZ = (vertexTestZCallIndex >= 0);
                         triangles.postBlendDitherNoise = false;
+                        triangles.wr64Spray = call.callDesc.callIndex < p.curWorkload->drawData.rdpParams.size() &&
+                            p.curWorkload->drawData.rdpParams[call.callDesc.callIndex].wr64Spray > 0.0f;
+                        // The game lights its models but paints its scenery.
+                        triangles.wr64Gloss = wr64GlossFramebuffer == framebufferCount - 1 && proj.type == Projection::Type::Perspective &&
+                            (call.callDesc.geometryMode & G_LIGHTING) != 0 && call.shaderDesc.otherMode.zUpd() && call.shaderDesc.otherMode.zCmp() &&
+                            call.shaderDesc.otherMode.zMode() == ZMODE_OPA && !triangles.vertexTestZ &&
+                            // Cutouts such as trees would get the film around them, too.
+                            wr64RTClassifyMaterial(call.shaderDesc.otherMode.L) == Wr64RTMaterial::Opaque &&
+                            // Lit stone and rock stand still; the film is for riders and craft.
+                            !wr64StaticShoreReceiver(call);
 
                         float invRatioScale = 1.0f / aspectRatioScale;
                         float horizontalMisalignment = 0.0f;
@@ -5721,7 +5920,7 @@ namespace RT64 {
                     const bool stormWater = rt->capFoam && rt->capFoam->storm > 0.0f;
                     rt->stormWater = stormWater;
                     if (const RenderTarget *depthTarget = framebufferVector[rt->framebuffer].renderTargetDrawCall.fbStorage->depthTarget) {
-                        prepareWr64WaterDepth(worker, framebufferVector[rt->framebuffer], depthTarget);
+                        prepareWr64WaterDepth(worker, framebufferVector[rt->framebuffer], depthTarget, stormWater);
                         if (!stormWater && float(rt->params.waterDetail.w) < 0.0f)
                             rt->layeredWater = wr64WaterDepthPipeline.get(worker->device, rendererPipelineLayout, depthTarget->multisampling);
                     }
@@ -5769,6 +5968,13 @@ namespace RT64 {
                             if (shadowPipeline && allWaterPipelinesReady) {
                                 triangles.pipeline = shadowPipeline;
                                 ++rt->shoreSelected;
+                                // Solid scenery first leaves its depth. What stands behind
+                                // other scenery then costs no shading.
+                                if (rt->rasterShadows && om.zCmp() && om.zUpd() && om.zMode() == ZMODE_OPA && !interop::Blender::usesAlphaBlend(om) &&
+                                    !triangles.vertexTestZ && wr64RTClassifyMaterial(om.L) == Wr64RTMaterial::Opaque) {
+                                    if (const auto *depth = wr64RasterShadowPipelines.worldDepth(triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN))
+                                        rt->worldDepthDraws.push_back({ i, depth });
+                                }
                                 rt->aoOnlySelected += std::binary_search(rt->aoOnlyDraws.begin(), rt->aoOnlyDraws.end(), i);
                             }
                         }

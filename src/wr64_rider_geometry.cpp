@@ -264,6 +264,274 @@ std::vector<std::vector<Triangle>> round(const std::vector<Triangle>& triangles,
     return result;
 }
 
+// ---- Bodies: limbs, hips and waist follow the lines of a body instead of the
+// rounded prism. Every point keeps its texture coordinates.
+using Table = std::vector<std::array<double, 4>>; // Place, width, front, back.
+std::array<double, 3> profile(const Table& table, double at) {
+    size_t i = 1;
+    while (i + 1 < table.size() && table[i][0] < at) ++i;
+    const auto& p = table[i - 1];
+    const auto& q = table[i];
+    double t = std::clamp((at - p[0]) / (q[0] - p[0]), 0.0, 1.0);
+    // Smooth through the entries, with the slope of their neighbours.
+    const auto& o = table[i > 1 ? i - 2 : i - 1];
+    const auto& r = table[i + 1 < table.size() ? i + 1 : i];
+    std::array<double, 3> out{};
+    for (int k = 1; k < 4; ++k) {
+        const double span = q[0] - p[0];
+        const double m0 = q[0] > o[0] ? (q[k] - o[k]) / (q[0] - o[0]) * span : 0;
+        const double m1 = r[0] > p[0] ? (r[k] - p[k]) / (r[0] - p[0]) * span : 0;
+        const double t2 = t * t, t3 = t2 * t;
+        out[k - 1] = (2 * t3 - 3 * t2 + 1) * p[k] + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * q[k] + (t3 - t2) * m1;
+    }
+    return out;
+}
+
+// Splits each triangle and places its points by shape(corner weights, triangle).
+// Points of neighbouring triangles that lie on each other must get one place.
+constexpr int BodySteps = 8;
+template <typename Shape> std::vector<std::vector<Triangle>> place(const std::vector<Triangle>& triangles, Shape&& shape) {
+    constexpr int N = BodySteps;
+    using Exact = std::array<int, 3>;
+    struct Point { Vec position, normal; };
+    std::map<Exact, Point> points;
+    std::vector<std::vector<Triangle>> result(triangles.size());
+    const auto flat = [](const Triangle& t) {
+        return t[0].position == t[1].position || t[1].position == t[2].position || t[2].position == t[0].position;
+    };
+    const auto exact = [](const Triangle& t, int i, int j) {
+        Exact e{};
+        for (int k = 0; k < 3; ++k) e[k] = t[0].position[k] * (BodySteps - i - j) + t[1].position[k] * i + t[2].position[k] * j;
+        return e;
+    };
+    const auto each = [](auto&& visit) {
+        for (int i = 0; i < N; ++i) for (int j = 0; i + j < N; ++j) {
+            visit(i, j, i + 1, j, i, j + 1);
+            if (i + j < N - 1) visit(i + 1, j, i + 1, j + 1, i, j + 1);
+        }
+    };
+    double facing = 0;
+    for (const auto& t : triangles) {
+        if (flat(t)) continue;
+        const double side = dot(cross(position(t[1]) - position(t[0]), position(t[2]) - position(t[0])),
+            normal(t[0]) + normal(t[1]) + normal(t[2]));
+        facing += side > 0 ? 1 : side < 0 ? -1 : 0;
+        for (int i = 0; i <= N; ++i) for (int j = 0; i + j <= N; ++j) {
+            const auto e = exact(t, i, j);
+            if (!points.contains(e)) points[e].position = shape(t, std::array<double, 3>{double(N - i - j) / N, double(i) / N, double(j) / N});
+        }
+        each([&](int i0, int j0, int i1, int j1, int i2, int j2) {
+            auto &p = points[exact(t, i0, j0)], &q = points[exact(t, i1, j1)], &r = points[exact(t, i2, j2)];
+            const Vec n = cross(q.position - p.position, r.position - p.position);
+            p.normal = p.normal + n; q.normal = q.normal + n; r.normal = r.normal + n;
+        });
+    }
+    for (size_t index = 0; index < triangles.size(); ++index) {
+        const auto& t = triangles[index];
+        if (flat(t)) continue;
+        const auto make = [&](int i, int j) {
+            const double v = double(i) / N, w = double(j) / N, u = 1 - v - w;
+            const auto mix = [&](int k) { return t[0].texcoord[k] * u + t[1].texcoord[k] * v + t[2].texcoord[k] * w; };
+            const Point& p = points[exact(t, i, j)];
+            return pack(p.position, {mix(0), mix(1)}, p.normal * (facing >= 0 ? 1.0 : -1.0), t[0]);
+        };
+        each([&](int i0, int j0, int i1, int j1, int i2, int j2) {
+            result[index].push_back({make(i0, j0), make(i1, j1), make(i2, j2)});
+        });
+    }
+    return result;
+}
+
+// A slice through a body: half as wide as x, reaching front and back along y.
+struct Slice { double x = 0, y = 0, width = 0, front = 0, back = 0; };
+Vec around(const Slice& s, double angle, double reach) {
+    const double c = std::cos(angle), d = std::sin(angle);
+    // A little fuller than an ellipse.
+    const double full = 1 / std::pow(std::pow(std::abs(c), 2.3) + std::pow(std::abs(d), 2.3), 1 / 2.3);
+    return {s.x + c * full * reach * s.width, s.y + d * full * reach * (d > 0 ? s.front : s.back), 0};
+}
+
+// The convex outline of points seen along z, once around.
+std::vector<Vec> outline(std::vector<Vec> points) {
+    std::sort(points.begin(), points.end(), [](Vec a, Vec b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+    const auto turn = [](Vec a, Vec b, Vec c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); };
+    std::vector<Vec> hull;
+    for (int pass = 0; pass < 2; ++pass) {
+        const size_t start = hull.size();
+        for (const Vec& p : points) {
+            while (hull.size() >= start + 2 && turn(hull[hull.size() - 2], hull.back(), p) <= 0) hull.pop_back();
+            hull.push_back(p);
+        }
+        hull.pop_back();
+        std::reverse(points.begin(), points.end());
+    }
+    return hull;
+}
+// How far p is on its way from the middle (0) to the outline (1).
+double outward(const std::vector<Vec>& hull, Vec middle, Vec p) {
+    double edge = 0;
+    for (size_t i = 0; i < hull.size(); ++i) {
+        const Vec a = hull[i], b = hull[(i + 1) % hull.size()];
+        const double nx = b.y - a.y, ny = a.x - b.x;
+        edge = std::max(edge, ((p.x - middle.x) * nx + (p.y - middle.y) * ny) / std::max((a.x - middle.x) * nx + (a.y - middle.y) * ny, 1e-6));
+    }
+    return edge > 0.9999 ? 1 : edge;
+}
+
+// A limb is a prism between two rings, some with a point in the middle of an
+// end. table: how a limb of that size swells and thins on its way from 0 to 1.
+// joint: the end, if any, that turns against another limb. It becomes half a ball
+// around the point it turns about, which that other limb ends in as well.
+std::vector<std::vector<Triangle>> limb(const std::vector<Triangle>& triangles, const Table& table, double cap, int joint = -1) {
+    std::set<Key> corners;
+    for (const auto& t : triangles) for (const auto& v : t) corners.insert(v.position);
+    if (corners.size() < 6) return {};
+    double lo = 1e9, hi = -1e9;
+    for (const auto& c : corners) { lo = std::min(lo, double(c[2])); hi = std::max(hi, double(c[2])); }
+    struct Ring { std::vector<Vec> hull; Slice size; double z = 0; } rings[2];
+    for (int end = 0; end < 2; ++end) {
+        std::vector<Vec> points;
+        for (const auto& c : corners) {
+            const double at = (c[2] - lo) / (hi - lo);
+            if (at > 0.4 && at < 0.6) return {};
+            if ((at > 0.5) == (end == 1)) points.push_back({double(c[0]), double(c[1]), double(c[2])});
+        }
+        if (points.size() < 3) return {};
+        const std::vector<Vec> hull = outline(points);
+        if (hull.size() < 3) return {};
+        const auto [from, to] = bounds(hull);
+        if (to.x - from.x < 4 || to.y - from.y < 4) return {};
+        auto& ring = rings[end];
+        ring.hull = hull;
+        const double middle = (from.y + to.y) / 2;
+        ring.size = {(from.x + to.x) / 2, middle, (to.x - from.x) / 2, to.y - middle, middle - from.y};
+        for (const Vec& p : hull) ring.z += p.z / double(hull.size());
+    }
+    // The rings as drawn. The lower limb turns about its own origin, which lies
+    // inside its native end; the upper one ends just short of that point.
+    Slice drawn[2] = {rings[0].size, rings[1].size};
+    if (joint >= 0) {
+        const Slice& s = rings[joint].size;
+        const double radius = (s.width * 2 + s.front + s.back) / 4;
+        drawn[joint] = {0, 0, radius, radius, radius};
+        rings[joint].z = joint == 0 ? 0 : rings[1].z + 2;
+    }
+    // Direction from the middle of a ring, with both axes alike.
+    const auto toward = [&](int end, Vec p) {
+        const Slice& s = rings[end].size;
+        return Vec{(p.x - s.x) / s.width, (p.y - s.y) / (p.y > s.y ? s.front : s.back), 0};
+    };
+    return place(triangles, [&](const Triangle& t, std::array<double, 3> w) {
+        Vec part[2]; double share[2]{};
+        for (int k = 0; k < 3; ++k) {
+            const Vec p = position(t[k]);
+            const int end = (p.z - lo) / (hi - lo) > 0.5;
+            part[end] = part[end] + p * w[k]; share[end] += w[k];
+        }
+        const double along = share[1] < 1e-9 ? 0 : share[0] < 1e-9 ? 1 : share[1];
+        Vec way; double reach = 1;
+        for (int end = 0; end < 2; ++end) if (share[end] > 1e-9) way = way + toward(end, part[end] * (1 / share[end])) * share[end];
+        if (along == 0 || along == 1) {
+            const Slice& s = rings[int(along)].size;
+            reach = outward(rings[int(along)].hull, {s.x, s.y, 0}, part[int(along)]);
+        }
+        const auto grow = profile(table, along);
+        const Slice &a = drawn[0], &b = drawn[1];
+        const auto mix = [&](double p, double q) { return p + (q - p) * along; };
+        const Slice s{mix(a.x, b.x), mix(a.y, b.y), mix(a.width, b.width) * grow[0], mix(a.front, b.front) * grow[1], mix(a.back, b.back) * grow[2]};
+        // Ends are domes, so that limbs meet in a ball.
+        const double dome = std::sin(reach * 1.5707963267948966), rise = std::cos(reach * 1.5707963267948966) * (int(along) == joint ? 1.0 : cap) * (s.width + s.front + s.back) / 3;
+        Vec p = around(s, std::atan2(way.y, way.x), reach >= 1 ? 1 : dome);
+        p.z = mix(rings[0].z, rings[1].z) + (reach < 1 ? (along > 0.5 ? rise : -rise) : 0);
+        return p;
+    });
+}
+
+// The hips: from the waist at low z over the seat at the back to the crotch.
+std::vector<std::vector<Triangle>> hips(const std::vector<Triangle>& triangles) {
+    std::vector<Vec> points;
+    for (const auto& t : triangles) for (const auto& v : t) points.push_back(position(v));
+    const auto [lo, hi] = bounds(points);
+    const double length = hi.z - lo.z, width = (hi.x - lo.x) / 2;
+    if (length < 50 || width < 30 || hi.y - lo.y < 40 || std::abs(lo.x + hi.x) > 8) return {};
+    static const Table table{
+        {0.00, 0.80, 0.86, 0.66}, {0.18, 0.85, 0.92, 0.70}, {0.38, 0.93, 0.95, 0.84}, {0.55, 0.96, 0.90, 0.97},
+        {0.70, 0.90, 0.78, 0.98}, {0.84, 0.70, 0.60, 0.80}, {0.94, 0.44, 0.38, 0.48}, {1.00, 0.0, 0.0, 0.0}};
+    // The end at the waist is closed; it may lean, so it is known by its corners.
+    const double waist = lo.z + length * 0.25;
+    std::vector<Vec> ring;
+    for (const Vec& p : points) if (p.z < waist) ring.push_back(p);
+    const std::vector<Vec> hull = outline(ring);
+    if (hull.size() < 3) return {};
+    // The lowest point need not lie below the middle.
+    const Vec tip = *std::max_element(points.begin(), points.end(), [](Vec a, Vec b) { return a.z < b.z; });
+    return place(triangles, [&, lo = lo, hi = hi](const Triangle& t, std::array<double, 3> w) {
+        const Vec p = position(t[0]) * w[0] + position(t[1]) * w[1] + position(t[2]) * w[2];
+        const double along = std::clamp((p.z - lo.z) / length, 0.0, 1.0);
+        const auto grow = profile(table, along);
+        const double middle = tip.y * std::max((along - 0.6) / 0.4, 0.0), y = p.y - middle;
+        const double angle = std::atan2(y / (y > 0 ? hi.y : -lo.y), p.x / width);
+        double reach = 1, z = p.z;
+        bool end = true;
+        for (int k = 0; k < 3; ++k) end = end && (w[k] == 0 || t[k].position[2] < waist);
+        if (end) {
+            reach = outward(hull, {}, p);
+            z -= 7 * (1 - reach * reach);
+        }
+        Vec out = around({0, 0, width * grow[0], hi.y * grow[1], -lo.y * grow[2]}, angle, reach);
+        if (out.y < 0) {
+            // The cleft between the two halves of the seat.
+            const double low = std::clamp((along - 0.36) / 0.24, 0.0, 1.0);
+            out.y *= 1 - 0.13 * low * low * (3 - 2 * low) * std::exp(-std::pow(out.x / (0.20 * width), 2));
+        }
+        out.y += middle;
+        out.z = z;
+        return out;
+    });
+}
+
+// Parts of a model that share no corner, such as the waist inside the vest.
+std::vector<std::vector<size_t>> pieces(const std::vector<Triangle>& triangles) {
+    std::map<Key, size_t> owner;
+    std::vector<size_t> root(triangles.size());
+    const auto find = [&](size_t i) { while (root[i] != i) i = root[i]; return i; };
+    for (size_t i = 0; i < triangles.size(); ++i) {
+        root[i] = i;
+        for (const auto& v : triangles[i]) {
+            const auto [entry, added] = owner.try_emplace(v.position, i);
+            if (!added) root[find(i)] = find(entry->second);
+        }
+    }
+    std::map<size_t, std::vector<size_t>> sets;
+    for (size_t i = 0; i < triangles.size(); ++i) sets[find(i)].push_back(i);
+    std::vector<std::vector<size_t>> out;
+    for (auto& [ignored, set] : sets) out.push_back(std::move(set));
+    return out;
+}
+std::vector<std::vector<Triangle>> torso(const std::vector<Triangle>& triangles, const PartShape& shape) {
+    static const Table straight{{0, 1, 1, 1}, {0.5, 0.97, 0.98, 0.98}, {1, 1, 1, 1}};
+    std::vector<std::vector<Triangle>> result(triangles.size());
+    for (const auto& set : pieces(triangles)) {
+        std::vector<Triangle> own;
+        for (const size_t i : set) own.push_back(triangles[i]);
+        double top = -1e9;
+        for (const auto& t : own) for (const auto& v : t) top = std::max(top, double(v.position[2]));
+        auto drawn = top < 60 ? limb(own, straight, 0.1) : std::vector<std::vector<Triangle>>{};
+        if (drawn.empty()) drawn = round(own, shape);
+        for (size_t i = 0; i < set.size(); ++i) result[set[i]] = std::move(drawn[i]);
+    }
+    return result;
+}
+
+// Place along the limb, then width, front and back against its native size.
+// Upper arm and forearm meet in the elbow with the same thickness.
+const Table UpperArm{{0.00, 0.90, 0.92, 0.92}, {0.16, 0.95, 0.98, 1.00}, {0.34, 0.82, 0.92, 0.92}, {0.55, 0.79, 0.90, 0.86},
+    {0.80, 0.70, 0.76, 0.72}, {1.00, 0.70, 0.70, 0.70}};
+const Table Forearm{{0.00, 0.70, 0.70, 0.70}, {0.12, 0.76, 0.78, 0.75}, {0.30, 0.87, 0.90, 0.83}, {0.50, 0.87, 0.91, 0.83},
+    {0.75, 0.86, 0.90, 0.82}, {1.00, 0.98, 1.00, 0.95}};
+const Table Thigh{{0.00, 1.00, 1.00, 0.95}, {0.20, 1.03, 1.08, 0.96}, {0.45, 0.94, 1.06, 0.86}, {0.72, 0.80, 0.98, 0.70}, {0.90, 0.76, 1.00, 0.62}, {1.00, 0.78, 1.02, 0.60}};
+const Table Shin{{0.00, 0.80, 1.00, 0.62}, {0.10, 0.80, 0.98, 0.68}, {0.28, 0.90, 0.84, 0.92}, {0.45, 0.82, 0.72, 0.86}, {0.68, 0.62, 0.60, 0.68}, {0.88, 0.60, 0.58, 0.72}, {1.00, 0.70, 0.68, 0.86}};
+
 // ---- The near hand: eight triangles forming a prism around the handlebar.
 // Its painted texture already shows four fingers side by side along x, the
 // back of the hand at high y and the palm at low y, in every rider's file. The
@@ -378,6 +646,14 @@ std::vector<std::vector<Triangle>> refine(const std::vector<Triangle>& triangles
     if (part >= PartCount) return {};
     if (part == HandPart) if (auto hand = fist(triangles); !hand.empty()) return hand;
     const auto& shape = Shapes[part];
+    if (part == 4) return torso(triangles, shape);
+    std::vector<std::vector<Triangle>> body;
+    if (part == 5) body = hips(triangles);
+    if (part == 6) body = limb(triangles, UpperArm, 0.85, 1);
+    if (part == 7) body = limb(triangles, Forearm, 0.8, 0);
+    if (part == 9) body = limb(triangles, Thigh, 0.8);
+    if (part == 10) body = limb(triangles, Shin, 0.8);
+    if (!body.empty()) return body;
     return shape.rounded ? round(triangles, shape) : curve(triangles, shape.strength);
 }
 }

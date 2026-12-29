@@ -11,10 +11,17 @@
 #include "rt64_descriptor_sets.h"
 #include "rt64_shader_library.h"
 
+#include "common/rt64_wr64_picture_look.h"
+#include "rt64_wr64_glow.h"
+
 namespace RT64 {
     struct VIRenderer {
         std::unique_ptr<VideoInterfaceDescriptorSet> descriptorSet;
         const RenderSampler *descriptorSetSampler = nullptr;
+        Wr64Glow glow;
+        const RenderTexture *glowTexture = nullptr;
+        Wr64LookFade lookFade;
+        float lookLevel = 0.0f;
 
         struct RenderParams {
             RenderDevice *device = nullptr;
@@ -42,6 +49,9 @@ namespace RT64 {
 
         VIRenderer();
         ~VIRenderer();
+        // Draws the glow; call before the output's framebuffer is set. Without it
+        // render shows neither glow nor course colors.
+        void prepareLook(const RenderParams &p);
         void render(const RenderParams &p);
         static void getViewportAndScissor(const RenderSwapChain *swapChain, const VI &vi, hlslpp::float2 resolutionScale, uint32_t downsamplingScale, bool removeBlackBorders, RenderViewport &viewport, RenderRect &scissor);
     };

@@ -17,4 +17,5 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         frontFace, pixelColor, pixelAlpha)) discard;
     wr64WaterDetailShade(detail, pixelColor, pixelAlpha);
     wr64WaterEffects(position, detail, worldPosition, surfaceNormalCrest.xyz, pixelColor, pixelAlpha);
+    pixelAlpha.a *= wr64WaterEdge(position, worldPosition);
 }

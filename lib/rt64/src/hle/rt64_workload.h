@@ -291,6 +291,8 @@ namespace RT64 {
         float wr64WaterDetailSeconds = 0.0f, wr64WaterDetailDelta = 0.0f;
         Wr64WakeSnapshot wr64Wake;
         std::shared_ptr<const Wr64OceanFoam> wr64OceanFoam;
+        uint32_t wr64VolumeClouds = 0; // Clouds with depth: one for the storm's, two for fair weather.
+        std::array<float, 3> wr64VolumeFlash{}; // Light of a strike, then its direction.
         // Immutable producer snapshot shared by both native race views.
         uint32_t wr64RasterShadowDistanceMode = 0;
         bool wr64RasterReflectionScope = false;

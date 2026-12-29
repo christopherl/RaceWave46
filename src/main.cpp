@@ -36,6 +36,7 @@
 #include "wr64_ghost.hpp"
 #include "wr64_ghost_native.h"
 #include "wr64_rider_detail.h"
+#include "wr64_scenery_detail.hpp"
 #include "wr64_achievements.hpp"
 #include "wr64_achievement_badges.hpp"
 #include "wr64_achievements_native.hpp"
@@ -400,6 +401,7 @@ int main(int argc, char** argv) {
     wr64::ghost::reset_session();
     wr64_ghost_native_forget();
     wr64_rider_detail_forget();
+    wr64::scenery_detail::forget();
     wr64_game_rumble_reset();
     wr64_game_rumble_update();
     wr64::input::shutdown();

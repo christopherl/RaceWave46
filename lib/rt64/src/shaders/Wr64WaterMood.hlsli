@@ -62,12 +62,12 @@ void wr64WaterMood(int mood, Wr64WaterDetail detail, float2 p, float3 n, float3 
         cover = alpha.a * lerp(0.72f, 1.0f, grazing * grazing);
         glow = wr64MoodCaustics(p, v, slope, detail.footprint, 45.0f) * float3(0.80f, 0.76f, 0.56f);
     }
-    else if (mood == 3) { // Sunset Bay: gold on the crests, violet below.
+    else if (mood == 3) { // Sunset Bay: gold on the crests, amber below.
         const float2 sun = wr64WaterSun.xz * rsqrt(max(dot(wr64WaterSun.xz, wr64WaterSun.xz), 1e-6f));
         const float toward = wr64WaterSun.w > 0.0f ? saturate(dot(-v.xz * rsqrt(max(dot(v.xz, v.xz), 1e-6f)), sun)) : 0.3f;
         const float lit = smoothstep(0.0f, 1.0f, 0.18f + 3.0f * dot(n.xz + slope * 0.6f, -v.xz) + 0.38f * grazing);
-        body = lerp(float3(0.12f, 0.035f, 0.22f) + light * float3(0.30f, 0.13f, 0.44f),
-            float3(0.38f, 0.17f, 0.07f) + light * float3(0.80f, 0.50f, 0.26f), lit);
+        body = lerp(float3(0.21f, 0.070f, 0.045f) + light * float3(0.54f, 0.26f, 0.14f),
+            float3(0.40f, 0.18f, 0.06f) + light * float3(0.86f, 0.52f, 0.22f), lit);
         share = 0.80f;
         cover = lerp(alpha.a, 1.0f, 0.5f);
         glow = (toward * toward * toward * grazing * 0.30f + crest * facing * 0.22f) * float3(1.0f, 0.52f, 0.14f);
@@ -131,9 +131,10 @@ void wr64WaterMood(int mood, Wr64WaterDetail detail, float2 p, float3 n, float3 
     // Added light shows as light, also where the water is nearly clear.
     alpha.a = lerp(cover, 1.0f, saturate(max(glow.r, max(glow.g, glow.b))) * 0.6f);
     [branch] if (mood == 5) {
-        // Mist lies in slow banks over the far water.
-        const float2 bank = wr64FoamNoise2(p * float2(0.0016f, 0.0026f) + wr64MoodDrift(1.0f, 0.22f));
-        const float mist = smoothstep(350.0f, 2600.0f, range) * smoothstep(0.30f, 0.80f, bank.x * 0.7f + bank.y * 0.3f) * 0.50f;
+        // Far water fades into the haze of the shore behind it. Slow, wide banks
+        // only vary how early that begins; they never stand out as patches.
+        const float2 bank = wr64FoamNoise2(p * float2(0.00045f, 0.0006f) + wr64MoodDrift(1.0f, 0.22f));
+        const float mist = smoothstep(700.0f, 6500.0f, range * (0.80f + 0.40f * (bank.x * 0.7f + bank.y * 0.3f))) * 0.62f;
         color.rgb = lerp(color.rgb, float3(0.56f, 0.64f, 0.66f), mist);
         alpha.a = lerp(alpha.a, 1.0f, mist);
     }

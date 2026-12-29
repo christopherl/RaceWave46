@@ -27,7 +27,7 @@ float4 wr64NativeMaterialValues(uint drawIndex, float2 uv, float4 shade,
         tex0 = sampleTexture(om, rp.flags, uv, 0.0f, 0.0f,
             tile, GPUTiles[ri.rdpTileIndex], false, 0);
         if (sky && rdp.wr64SkyU != 0.0f && rdp.wr64SkyU > WR64_SKY_BACKDROP)
-            tex0 = wr64Clouds(tex0, uv, float2(rdp.wr64SkyU - 0.5f, rdp.wr64SkyV), 5.0f);
+            tex0 = FbParams.wr64CloudShown > 0.0f ? 1.0f : wr64Clouds(tex0, uv, float2(rdp.wr64SkyU - 0.5f, rdp.wr64SkyV), 5.0f);
     }
     if (renderFlagUsesTexture1(rp.flags) && ri.rdpTileCount > 0) {
         bool hardwareBug = om.cycleType() == G_CYC_1CYCLE;
@@ -317,9 +317,15 @@ bool wr64SkyColor(float3 direction, out float4 color, out Wr64SkyLookupDiagnosti
     bool backgroundHit = wr64FanColor(wr64SkyBackdrop, wr64SkyBackdropCamera.xyz, direction, backdrop);
     // Native draw order: background, physical celestial bodies, then clouds.
     bool celestialHit = wr64CelestialColor(direction, backdrop);
+    [branch] if (FbParams.wr64CloudShown == 1.0f) {
+        diagnostic = (Wr64SkyLookupDiagnostic)0;
+        color = float4(wr64VolumeSky(direction, backdrop.rgb), 1.0f);
+        return true;
+    }
     bool validChart;
     bool cloudHit = wr64CloudColor(direction, clouds, validChart, diagnostic);
     if (!validChart) cloudHit = wr64FanColor(wr64Sky, wr64SkyCamera.xyz, direction, clouds);
+    if (cloudHit && FbParams.wr64CloudShown > 1.5f) clouds = wr64VolumeLayer(direction, clouds.a);
     diagnostic.flags = (backgroundHit ? 1u : 0u) | (cloudHit ? 2u : 0u) |
         (validChart ? 4u : 0u) | (celestialHit ? 8u : 0u);
     diagnostic.cloudAlpha = clouds.a;

@@ -1,5 +1,6 @@
 #include "wr64_diagnostic_policy.h"
 #include "wr64_sunny_detail.hpp"
+#include "wr64_scenery_detail.hpp"
 #include "../lib/rt64/src/common/rt64_wr64_rt_two_player_assets.h"
 #include <atomic>
 #include <cstdio>
@@ -201,6 +202,8 @@ extern "C" uint32_t wr64_sunny_detail_water_active(uint8_t* rdram) {
 }
 
 extern "C" void wr64_sunny_detail_visuals(uint8_t* rdram) {
+    // Every course passes here once its scenery is in place.
+    wr64::scenery_detail::course_loaded(rdram);
     if (!wr64_sunny_detail_active(rdram)) {
         RT64::wr64RTPublishTwoPlayerAssets(nullptr, 0);
         diagnose("visuals-original", rdram);

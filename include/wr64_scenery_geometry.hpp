@@ -1,0 +1,45 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// Models that add depth to painted scenery. Pure geometry: no game memory,
+// assets or renderer state.
+namespace wr64::scenery_geometry {
+struct Vertex {
+    std::array<int16_t, 3> position{};
+    std::array<int16_t, 2> texcoord{}; // 32 units to a texel.
+    std::array<uint8_t, 3> color{};
+    uint16_t motion = 0; // In the wind, see rt64_wr64_wind.h.
+};
+using Quad = std::array<Vertex, 4>;
+using Point = std::array<float, 3>;
+using Ground = std::array<Point, 3>;
+struct Edge { Point a, b; }; // Foot of a painted wall of trees.
+struct Grove { std::vector<Quad> quads; Point low{}, high{}; };
+
+// Broad-leaved trees in front of the painted ones, standing on the ground
+// between the wall and the shore. Neighbors share a grove. Their texture is
+// wr64_tree_texture.hpp: a bunch of leaves and, beside it, bark.
+std::vector<Grove> plant(const std::vector<Edge>& walls, const std::vector<Ground>& ground);
+
+// One flat wall of a building or quay as the game draws it: from the lower left
+// around to the upper left, seen in no particular direction.
+struct WallCorner { Point position{}; std::array<float, 2> texel{}; };
+struct Wall { std::array<WallCorner, 4> corners; Point outward{}; bool turned = false; };
+// Finds the wall in the four corners of two triangles; none for floors and the like.
+bool wall_of(const std::array<WallCorner, 4>& corners, Point outward, Wall& wall);
+
+// A part of a painted wall that stands out of it, in texels of the picture.
+// It repeats with the picture.
+struct Relief {
+    uint32_t texture;
+    std::array<float, 2> across, up; // First and last texel. The whole width if equal.
+    float depth;
+};
+// Raises these parts as solid models which keep their place in the picture.
+// Colors hold normals, as the game lights its buildings.
+void raise(const Wall& wall, const Relief& relief, float pictureHeight, std::vector<Quad>& out);
+// Wooden piles along a quay with rope between them.
+void moor(const Wall& wall, std::vector<Quad>& out);
+}

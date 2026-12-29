@@ -31,6 +31,9 @@
 #include "common/rt64_wr64_rt_scope.h"
 #include "common/rt64_wr64_water_roundness.h"
 #include "common/rt64_wr64_cloud_coverage_integration.h"
+#include "common/rt64_wr64_volume_cloud_clock.h"
+#include "common/rt64_wr64_spray.h"
+#include "common/rt64_wr64_picture_look.h"
 #include "common/rt64_wr64_sky_detail.h"
 #include "common/rt64_wr64_lens.h"
 #include "common/rt64_wr64_rain.h"
@@ -983,7 +986,7 @@ namespace RT64 {
         std::memcpy(&wr64SkyCourse, RDRAM + 0xD8170, sizeof(wr64SkyCourse));
         wr64SkyDetail.begin(wr64SkyCourse);
         const float wr64RainHere = wr64Rain(wr64SkyCourse);
-        bool wr64RainShown = false;
+        bool wr64RainShown = false, wr64LookShown = false;
         static Wr64Thunderstorm wr64Thunderstorm;
         static float wr64BoltAzimuth = 0.0f;
         const float wr64LightningHere = wr64Lightning(wr64SkyCourse);
@@ -996,7 +999,8 @@ namespace RT64 {
                 const float wr64Storm = proj.type == Projection::Type::Perspective ? wr64OceanStorm() : 0.0f;
                 // Clip depth of the camera itself; RasterVS moves spray with it.
                 float wr64CameraDepth = 0.0f;
-                if (wr64Storm > 0.0f && proj.transformsIndex < workload.drawData.viewProjTransforms.size() &&
+                if (proj.type == Projection::Type::Perspective && (wr64Storm > 0.0f || wr64SpraySetting.get(wr64SkyCourse)) &&
+                    proj.transformsIndex < workload.drawData.viewProjTransforms.size() &&
                     proj.transformsIndex < workload.drawData.viewTransforms.size() && proj.transformsIndex < workload.drawData.rspViewports.size()) {
                     const hlslpp::float4x4 inverseView = hlslpp::inverse(workload.drawData.viewTransforms[proj.transformsIndex]);
                     const hlslpp::float4 clip = hlslpp::mul(hlslpp::float4(inverseView[3].xyz, 1.0f), workload.drawData.viewProjTransforms[proj.transformsIndex]);
@@ -1028,6 +1032,14 @@ namespace RT64 {
                     }
 
                     shaderDesc.colorCombiner = callDesc.colorCombiner;
+                    if (wr64SkyCourse == 4u && callDesc.otherMode.L == 0x005049D8u && callDesc.colorCombiner.L == 0xFCFF99FFu &&
+                        callDesc.colorCombiner.H == 0xFF327F3Fu && wr64WaterMoodStrength(wr64SkyCourse) > 0.0f) {
+                        // Drake Lake's own morning mist are billboards in the white of
+                        // their vertices, which would glare over the dark water of the
+                        // mood. Color from PRIM instead of SHADE and alpha less ENV let
+                        // it be toned further below.
+                        shaderDesc.colorCombiner.H = 0xFF327F3Fu ^ ((7u << 15) | (7u << 6) | (2u << 12) | (2u << 3));
+                    }
                     shaderDesc.otherMode = callDesc.otherMode;
                     shaderDesc.flags = {};
 
@@ -1038,6 +1050,7 @@ namespace RT64 {
                     callDesc.rdpParams.wr64Shade = 0.0f;
                     callDesc.rdpParams.wr64SkyU = 0.0f;
                     callDesc.rdpParams.wr64SkyV = 0.0f;
+                    callDesc.rdpParams.wr64Spray = 0.0f;
 
                     // Check if the blender uses a standard fog cycle. We override it and indicate it on
                     // the material for the RT path to use its own fog handling.
@@ -1192,6 +1205,18 @@ namespace RT64 {
                             return true;
                         });
                     }
+                    if (proj.type == Projection::Type::Perspective && wr64SpraySetting.get(wr64SkyCourse) && gameCall.callDesc.tileCount > 0 &&
+                        gameCall.callDesc.tileIndex < workload.drawData.callTiles.size() && gameCall.meshDesc.faceIndicesStart < workload.drawData.faceIndices.size()) {
+                        const DrawCall &call = gameCall.callDesc;
+                        const DrawCallTile &tile = workload.drawData.callTiles[call.tileIndex];
+                        const uint32_t vertex = workload.drawData.faceIndices[gameCall.meshDesc.faceIndicesStart];
+                        if (vertex < workload.drawData.vertexSegmentedAddresses.size())
+                            workload.drawData.rdpParams.back().wr64Spray = float(wr64SprayKind(call.colorCombiner.L, call.colorCombiner.H,
+                                call.otherMode.L, call.otherMode.H, tile.sampleWidth, tile.sampleHeight, workload.drawData.vertexSegmentedAddresses[vertex]));
+                        // Lets the shader turn depth into distance.
+                        if (workload.drawData.rdpParams.back().wr64Spray > 0.0f && workload.drawData.rdpParams.back().wr64SkyU == 0.0f)
+                            workload.drawData.rdpParams.back().wr64SkyV = wr64CameraDepth;
+                    }
                     const auto &desc = gameCall.callDesc;
                     const bool wr64Sky = proj.type == Projection::Type::Perspective && (wr64RTSkySignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H) ||
                         wr64RTBackdropSignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H));
@@ -1221,16 +1246,28 @@ namespace RT64 {
                             }
                         }
                     }
+                    if (wr64Sky && !wr64LookShown) {
+                        wr64LookShown = true;
+                        wr64ShowLook(wr64SkyCourse, wr64LensClock());
+                    }
                     if (wr64RainHere > 0.0f && !wr64RainShown && proj.type == Projection::Type::Perspective &&
                         wr64RTSkySignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H)) {
                         wr64RainShown = true;
                         wr64ShowRain(wr64RainHere, wr64LensClock());
+                    }
+                    if (wr64Sky && wr64Storm <= 0.0f && workload.drawData.rdpParams.back().wr64SkyU == -1.0e9f && wr64VolumeCloudSetting.get(wr64SkyCourse)) {
+                        workload.wr64VolumeClouds = 2;
+                        workload.wr64VolumeFlash = { wr64Flash, std::sin(wr64BoltAzimuth), std::cos(wr64BoltAzimuth) };
                     }
                     if (wr64Storm > 0.0f) {
                         // Heavy clouds: the sky darkens most, the course less.
                         const bool sky = wr64RTSkySignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H) ||
                             wr64RTBackdropSignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H);
                         const float skyShade = 1.0f - wr64Storm * 0.66f, sceneShade = 1.0f - wr64Storm * 0.30f;
+                        if (sky && workload.drawData.rdpParams.back().wr64SkyU == -1.0e9f && wr64VolumeCloudSetting.get(wr64SkyCourse)) {
+                            workload.wr64VolumeClouds = 1;
+                            workload.wr64VolumeFlash = { wr64Flash, std::sin(wr64BoltAzimuth), std::cos(wr64BoltAzimuth) };
+                        }
                         // Lightning lights the clouds from within.
                         workload.drawData.rdpParams.back().wr64Shade = sky ? skyShade + (1.0f - skyShade) * 0.45f * wr64Flash : sceneShade;
                         if (!sky && desc.otherMode.zUpd()) {
@@ -1248,6 +1285,25 @@ namespace RT64 {
                             spray.wr64SkyU = -3.0e9f;
                             spray.wr64SkyV = wr64CameraDepth;
                         }
+                    }
+                    else if (wr64SkyCourse == 4u && proj.type == Projection::Type::Perspective && desc.otherMode.L == 0x005049D8u &&
+                        desc.colorCombiner.L == 0xFCFF99FFu && desc.colorCombiner.H == 0xFF327F3Fu) {
+                        // Grayer and thinner, see above.
+                        const float mood = wr64WaterMoodStrength(wr64SkyCourse);
+                        auto &mist = workload.drawData.rdpParams.back();
+                        mist.primColor.x = 1.0f - 0.42f * mood;
+                        mist.primColor.y = 1.0f - 0.35f * mood;
+                        mist.primColor.z = 1.0f - 0.32f * mood;
+                        mist.envColor.w = 0.24f * mood;
+                    }
+                    else if (wr64SkyCourse == 4u && proj.type == Projection::Type::Perspective && !wr64Sky && desc.otherMode.zUpd()) {
+                        // Drake Lake's own haze is nearly white and made for its pale
+                        // water. Over the dark water of the mood it takes a cooler gray.
+                        const float mood = wr64WaterMoodStrength(wr64SkyCourse);
+                        auto &fog = workload.drawData.rdpParams.back().fogColor;
+                        fog.x = fog.x * (1.0f - 0.30f * mood);
+                        fog.y = fog.y * (1.0f - 0.23f * mood);
+                        fog.z = fog.z * (1.0f - 0.19f * mood);
                     }
                     workload.drawData.renderParams.emplace_back(renderParams);
                 }

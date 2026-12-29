@@ -28,6 +28,13 @@ namespace interop {
         float wr64RainRun;
         float wr64RainGust;
         float wr64Flash; // Light of the lightning over the whole picture.
+        // Glow around bright places, and the colors of the course; see Wr64PictureLook.hlsli.
+        float wr64Glow;
+        float wr64Grade;
+        float wr64DarkR, wr64DarkG, wr64DarkB;
+        float wr64BrightR, wr64BrightG, wr64BrightB;
+        float wr64Saturation;
+        float wr64Contrast;
     };
 #ifdef HLSL_CPU
 };

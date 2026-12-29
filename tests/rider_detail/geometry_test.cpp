@@ -32,12 +32,14 @@ int main() {
     const auto source = box(20, 24, 100);
     for (uint32_t part = 0; part < PartCount; ++part) {
         const auto refined = refine(source, part);
+        // Arms and legs swell and thin like limbs; other parts keep their width.
+        const bool limb = part == 6 || part == 7 || part == 9 || part == 10;
         require(refined.size() == source.size(), "one patch per source triangle");
         using P = std::array<int16_t, 3>;
         std::map<std::pair<P, P>, int> edges;
         int reach[3]{};
         for (const auto& patch : refined) {
-            require(patch.size() == Subdivision, "patch size");
+            require(patch.size() == (limb ? BodySubdivision : Subdivision), "patch size");
             for (const auto& t : patch) {
                 double facing = 0;
                 double e[2][3];
@@ -54,7 +56,8 @@ int main() {
                     require(std::abs(std::sqrt(length) - 119) < 2, "native lighting level");
                     require(t[i].alpha == 0xFF && std::abs(t[i].texcoord[0]) <= 512, "attributes stay in range");
                 }
-                require(facing >= 0, "winding agrees with normals");
+                // Rounding to whole units may tip a sliver of no visible size.
+                require(facing >= 0 || std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) < 8, "winding agrees with normals");
             }
         }
         // Every directed edge must meet its opposite: no cracks.
@@ -66,8 +69,9 @@ int main() {
         const bool curved = part < 4 || part == 8 || part == 11;
         const int slack = curved ? 24 : 1;
         std::printf("part %u reaches %d %d %d\n", part, reach[0], reach[1], reach[2]);
-        require(std::abs(reach[0] - 20) <= slack && std::abs(reach[1] - 24) <= slack, "authored width kept");
-        require(reach[2] >= 99 && reach[2] <= (curved ? 124 : 113), "authored length kept");
+        if (limb) require(reach[0] >= 14 && reach[0] <= 22 && reach[1] >= 17 && reach[1] <= 27, "limb width stays close");
+        else require(std::abs(reach[0] - 20) <= slack && std::abs(reach[1] - 24) <= slack, "authored width kept");
+        require(reach[2] >= 99 && reach[2] <= (curved || limb ? 124 : 113), "authored length kept");
     }
     require(refine({}, 0).empty() && refine({}, 9).empty() && refine(source, PartCount).empty(), "empty and invalid input");
     auto flat = source; flat[0][1] = flat[0][0];

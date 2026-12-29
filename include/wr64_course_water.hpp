@@ -6,6 +6,7 @@
 
 #include "librecomp/config.hpp"
 #include "common/rt64_wr64_course_water.h"
+#include "wr64_scenery_detail.hpp"
 
 namespace wr64::frontend {
 
@@ -25,7 +26,7 @@ inline constexpr std::array<CourseWater, RT64::Wr64CourseCount> CourseWaters = {
     {"sunny_beach", "Sunny Beach", 10.0,
         "crystal clear shallows with sunlight dancing on the sand"},
     {"sunset_bay", "Sunset Bay", 10.0,
-        "golden light on the crests and violet troughs"},
+        "golden light on the crests and amber troughs"},
     {"marine_fortress", "Marine Fortress", 95.0,
         nullptr},
     {"drake_lake", "Drake Lake", 50.0,
@@ -48,10 +49,13 @@ inline std::string course_water_option(const char* property, uint32_t course) {
 
 // Everything a course can set for itself.
 inline constexpr std::array CourseProperties = {"water_mood", "water_detail", "wave_roundness", "water_effects",
-    "sky_reflection", "course_light", "shadow_strength", "rain", "lightning", "sky_detail"};
+    "sky_reflection", "course_light", "shadow_strength", "rain", "lightning", "sky_detail",
+    "volume_clouds", "spray", "glow", "color_grade", "gloss", "relief", "wet_shore", "scenery_models", "wind"};
 
 // The storm of Marine Fortress takes the place of a mood.
 inline bool course_has_option(const char* property, uint32_t course) {
+    if (std::string(property) == "scenery_models") return scenery_detail::available(course);
+    if (std::string(property) == "wind") return scenery_detail::sways(course) || scenery_detail::available(course);
     return std::string(property) != "water_mood" || CourseWaters[course].mood;
 }
 

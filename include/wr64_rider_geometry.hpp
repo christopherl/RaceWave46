@@ -17,7 +17,7 @@ struct Vertex {
 using Triangle = std::array<Vertex, 3>;
 
 constexpr uint32_t PartCount = 12;
-constexpr uint32_t Subdivision = 16;
+constexpr uint32_t Subdivision = 16, BodySubdivision = 8 * 8;
 constexpr uint32_t HandPart = 8, HandSubdivision = 12 * 12;
 
 // One entry per input triangle, in input order, so each patch keeps the

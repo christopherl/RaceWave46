@@ -1,3 +1,4 @@
+#include <cmath>
 #include "wr64_rider_detail.hpp"
 #include "wr64_rider_geometry.hpp"
 #include "recomp.h"
@@ -137,6 +138,19 @@ int main(int argc, char** argv) {
                 require(original.state == smooth.state, where + ": texture and render state preserved in order");
                 // Patches stay under the state of their source triangle.
                 const auto refined = wr64::rider_geometry::refine(original.triangles, part);
+                if (part >= 4 && part <= 10 && part != 8) {
+                    // Bodies must not fold into themselves; slivers may tip by rounding.
+                    double folded = 0, area = 0;
+                    for (const auto& patch : refined) for (const auto& triangle : patch) {
+                        double e[2][3], facing = 0;
+                        for (int k = 0; k < 3; ++k) for (int i = 0; i < 2; ++i) e[i][k] = triangle[i + 1].position[k] - triangle[0].position[k];
+                        const double c[3] = {e[0][1] * e[1][2] - e[0][2] * e[1][1], e[0][2] * e[1][0] - e[0][0] * e[1][2], e[0][0] * e[1][1] - e[0][1] * e[1][0]};
+                        for (const auto& corner : triangle) for (int k = 0; k < 3; ++k) facing += c[k] * corner.normal[k];
+                        const double size = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+                        area += size; if (facing < 0) folded += size;
+                    }
+                    require(folded <= area * 0.002, where + ": part " + std::to_string(part) + " folds into itself");
+                }
                 size_t cursor = 0;
                 for (size_t t = 0; t < refined.size(); ++t) for (const auto& triangle : refined[t]) {
                     if (triangle[0] == triangle[1] || triangle[1] == triangle[2] || triangle[2] == triangle[0]) continue;

@@ -32,6 +32,13 @@ namespace RT64 {
             state->rsp->drawIndexedTri(v0, v2, v3);
         }
 
+        // The game's own lists are always drawn whole, as wide screens and
+        // shadows need parts it would leave out. Only added models carry this.
+        void cullDl(State *state, DisplayList **dl) {
+            constexpr uint32_t Wr64ModelCull = 0xBE575200U;
+            if ((*dl)->w0 == Wr64ModelCull && state->rsp->wr64BoxHidden(8)) *dl = state->popReturnAddress();
+        }
+
         void setup(GBI *gbi) {
             GBI_F3D::setup(gbi);
 
@@ -42,6 +49,7 @@ namespace RT64 {
             gbi->map[F3D_G_TRI1] = tri1;
             gbi->map[F3DWAVE_G_TRI2] = &tri2;
             gbi->map[F3D_G_QUAD] = quad;
+            gbi->map[F3D_G_CULLDL] = &cullDl;
         }
     }
 };

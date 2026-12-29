@@ -9,6 +9,8 @@
 ByteAddressBuffer wr64Positions : register(t27, space0);
 ByteAddressBuffer wr64Indices : register(t35, space0);
 #include "Wr64RasterShadow.hlsli"
+#include "Wr64Relief.hlsli"
+#include "Wr64Shoreline.hlsli"
 
 void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
@@ -17,6 +19,8 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
     WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
     RenderParams rp = getRenderParams();
+    const float2 ddxUV = ddx(uv), ddyUV = ddy(uv);
+    const float3 ddxP = ddx(worldPosition), ddyP = ddy(worldPosition);
     if (!RasterPS(rp, position, uv, smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) discard;
     if (wr64ShadowMapLight.w != 1) return;
@@ -36,6 +40,7 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     if ((!nativeFog && !nativeOpaque) || renderBlenderApproximation(rp.flags) != 0 ||
         instanceRenderIndices[gConstants.renderIndex].highlightColor != 0 || FrParams.viewUbershaders) return;
     float3 fogContribution = 0;
+    float clearAir = 1;
     if (nativeFog) {
         // RasterPS always uses interpolated alpha even for flat RGB shading.
         // Its optional alpha-dither block is disabled, so no extra perturbation
@@ -45,6 +50,7 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         if (!isfinite(fogAmount) || fogAmount < 0 || fogAmount > 1 ||
             !all(isfinite(fogColor)) || any(fogColor < 0) || any(fogColor > 1)) return;
         if (fogAmount == 1 && wr64DebugView != 5) return;
+        clearAir = 1 - fogAmount;
         fogContribution = fogAmount * fogColor * wr64StormTint(instanceRDPParams[instanceIndex].wr64Shade);
     }
 
@@ -108,5 +114,43 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         const float3 tint = lerp(wr64CourseShade.rgb, wr64CourseSun.rgb, lit) * open;
         const float3 surface = max(pixelColor.rgb - fogContribution, 0.0f);
         pixelColor.rgb = saturate(fogContribution + surface * lerp(1.0f, tint, wr64CourseSun.w));
+    }
+    [branch] if (wr64CourseShade.w > 0.0f) {
+        float2 slope;
+        float metal;
+        uint kind;
+        const uint tileIndex = instanceRenderIndices[gConstants.renderIndex].rdpTileIndex;
+        const bool raised = wr64ReliefSlope(rp, tileIndex, uv, ddxUV, ddyUV, slope, metal, kind);
+        [branch] if (kind == WR64_RELIEF_IS_DULL || kind == WR64_RELIEF_IS_GROUND) {
+            const float detail = lerp(1.0f, wr64CloseDetail(tileIndex, uv, ddxUV, ddyUV, receiverPosition, normal, ddxP, ddyP), min(wr64CourseShade.w, 1.5f));
+            pixelColor.rgb = saturate(fogContribution + max(pixelColor.rgb - fogContribution, 0.0f) * detail);
+        }
+        [branch] if (raised) {
+            // Light what the paint only hints at: joints, grain, rivets and rust.
+            const float3 toEye = normalize(wr64Camera.xyz - worldPosition);
+            const float3 seen = dot(normal, toEye) < 0.0f ? -normal : normal;
+            const float3 bent = wr64ReliefNormal(seen, slope * wr64CourseShade.w, ddxP, ddyP, ddxUV, ddyUV);
+            const float3 sun = wr64ShadowMapLight.xyz;
+            const float open = 1.0f - 0.85f * saturate(shadowCoverage);
+            // Out of the sun the sky does the same, softer and from above.
+            const float3 sky = normalize(float3(0.0f, 0.85f, 0.0f) + 0.5f * toEye);
+            const float change = 1.0f + 1.0f * open * (saturate(dot(bent, sun)) - saturate(dot(seen, sun))) + 0.60f * dot(bent - seen, sky);
+            const float3 surface = max(pixelColor.rgb - fogContribution, 0.0f) * clamp(change, 0.30f, 1.9f);
+            // Bare and painted metal shines, rust does not.
+            const float rust = saturate((surface.r - surface.b) / max(surface.r, 0.02f) * 1.5f - 0.15f);
+            const float3 halfway = normalize(sun + toEye);
+            const float glint = open * pow(saturate(dot(bent, halfway)), lerp(48.0f, 10.0f, rust)) * lerp(0.42f, 0.06f, rust);
+            const float edge = pow(1.0f - saturate(dot(bent, toEye)), 4.0f) * lerp(0.22f, 0.03f, rust);
+            const float shine = metal * min(wr64CourseShade.w, 1.5f) * clearAir;
+            pixelColor.rgb = saturate(fogContribution + surface + shine * (glint * wr64CourseSun.rgb + edge * wr64CourseShade.rgb));
+        }
+    }
+    [branch] if (wr64Shore.y > 0.0f && abs(worldPosition.y - wr64Shore.x) < wr64Shore.y * 3.3f) {
+        const float3 toEye = normalize(wr64Camera.xyz - worldPosition);
+        const float3 seen = dot(normal, toEye) < 0.0f ? -normal : normal;
+        const float footprint = sqrt(max(length(ddxP) * length(ddyP), 1e-9f));
+        const float3 surface = max(pixelColor.rgb - fogContribution, 0.0f) / max(clearAir, 0.05f);
+        const float3 shore = wr64ShorelineColor(surface, worldPosition, seen, toEye, 1.0f - 0.85f * saturate(shadowCoverage), footprint);
+        pixelColor.rgb = saturate(pixelColor.rgb + (shore - surface) * clearAir);
     }
 }
