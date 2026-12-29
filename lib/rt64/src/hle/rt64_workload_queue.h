@@ -9,6 +9,7 @@
 #include "common/rt64_enhancement_configuration.h"
 #include "common/rt64_profiling_timer.h"
 #include "common/rt64_user_configuration.h"
+#include "common/rt64_wr64_rate_governor.h"
 #include "render/rt64_framebuffer_renderer.h"
 #include "render/rt64_projection_processor.h"
 #include "render/rt64_raster_shader_cache.h"
@@ -71,6 +72,7 @@ namespace RT64 {
         std::condition_variable barrierCondition;
         uint64_t workloadId;
         uint64_t lastPresentId;
+        Wr64RateGovernor wr64RateGovernor; // Workload thread only.
         std::mutex workloadIdMutex;
         std::condition_variable workloadIdCondition;
         std::thread *renderThread = nullptr;

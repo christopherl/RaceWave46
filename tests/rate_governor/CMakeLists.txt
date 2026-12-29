@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wr64RateGovernorTests LANGUAGES CXX)
+enable_testing()
+get_filename_component(WR64_ROOT "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+add_executable(wr64_rate_governor_test rate_governor_test.cpp)
+target_compile_features(wr64_rate_governor_test PRIVATE cxx_std_17)
+target_include_directories(wr64_rate_governor_test PRIVATE "${WR64_ROOT}/lib/rt64/src")
+add_test(NAME rate_governor COMMAND wr64_rate_governor_test)

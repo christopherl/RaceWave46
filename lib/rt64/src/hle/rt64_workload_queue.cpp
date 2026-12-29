@@ -333,6 +333,9 @@ namespace RT64 {
             break;
         }
 
+        // Lower the rate to one the GPU can sustain.
+        workloadConfig.targetRate = wr64RateGovernor.rate(workloadConfig.targetRate);
+
         // Store the rate that was chosen for the configuration.
         ext.sharedResources->targetRate = workloadConfig.targetRate;
 
@@ -1335,7 +1338,9 @@ namespace RT64 {
                 bool velocityUploaderUsed = false;
                 bool tileInterpolationUsed = false;
                 bool lookAtInterpolationUsed = false;
+                int64_t wr64SetupMicro = 0;
                 if (requiresFrameMatching) {
+                    ElapsedTimer wr64SetupTimer;
                     matchingProfiler.reset();
                     matchingProfiler.start();
                     {
@@ -1349,6 +1354,7 @@ namespace RT64 {
                         if (sameLayout) curFrame.match(ext.workloadGraphicsWorker, *this, prevFrame, ext.workloadVelocityUploader, velocityUploaderUsed, tileInterpolationUsed, lookAtInterpolationUsed);
                     }
                     matchingProfiler.end();
+                    wr64SetupMicro = wr64SetupTimer.elapsedMicroseconds();
                     matchingProfiler.log();
 
                     const bool displayRateAboveOriginal = (workload.viOriginalRate > 0) && (workloadConfig.targetRate > workload.viOriginalRate);
@@ -1593,6 +1599,18 @@ namespace RT64 {
                         }
                     }
 
+                    // Leave out the remaining interpolated frames when this step's own work no longer
+                    // fits, so the next native step starts on time instead of queueing up behind it.
+                    if (generateInterpolatedFrames && (frame > 0)) {
+                        const double workMs = double(wr64SetupMicro + renderTimeTotalMicro) / 1000.0;
+                        const double nextFrameMs = double(renderTimeTotalMicro) / 1000.0 / framesRendered;
+                        if (wr64RateGovernor.skipRemaining(workMs, nextFrameMs, workload.viOriginalRate)) {
+                            displayTicks += workload.viOriginalRate * (displayFrames - frame);
+                            skippedFrames = true;
+                            break;
+                        }
+                    }
+
                     RenderTarget *overrideTarget = nullptr;
                     uint32_t overrideModifier = 0;
                     if (generateInterpolatedFrames) {
@@ -1752,6 +1770,9 @@ namespace RT64 {
 
                 // BACK-PRESSURE METER. The batch is finished; write its row.
                 wr64BackpressureEnd();
+
+                wr64RateGovernor.step(double(renderTimeTotalMicro) / 1000.0, generateInterpolatedFrames ? framesRendered : 0,
+                    double(wr64SetupMicro) / 1000.0, workload.viOriginalRate);
 
                 // Set the skipped parameter on the frame counter if the workload wasn't skipped but some of its frames were.
                 if (skippedFrames && !skipWorkloadNow) {
