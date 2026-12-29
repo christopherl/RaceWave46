@@ -29,4 +29,9 @@ namespace interop {
     };
 #ifdef HLSL_CPU
 };
+#else
+    // What wr64Shade does to a color. Darker is also bluer.
+    float3 wr64StormTint(float shade) {
+        return shade > 0.0f ? shade * lerp(float3(0.72f, 0.96f, 1.16f), 1.0f, shade) : 1.0f;
+    }
 #endif

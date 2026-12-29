@@ -1,4 +1,5 @@
 #include "rt64_wr64_lens.h"
+#include "rt64_wr64_rain.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -42,5 +43,23 @@ int main() {
     RT64::wr64SplashLens(1.0f, 9500);
     RT64::setWr64Lens(false);
     require(RT64::wr64LensState(9600).strength == 0.0f, "can be turned off");
+
+    RT64::Wr64RainFade rain;
+    require(rain.update(20000) == 0.0f, "dry without a course");
+    for (uint64_t t = 20000; t <= 21000; t += 50) { RT64::wr64ShowRain(0.8f, t); rain.update(t); }
+    require(std::abs(rain.update(21000) - 0.8f) < 0.01f, "rains while the course is shown");
+    for (uint64_t t = 21000; t <= 22500; t += 16) rain.update(t);
+    require(rain.update(22500) == 0.0f, "menus are dry");
+
+    RT64::Wr64RainWind wind;
+    float left = 0.0f, right = 0.0f, calm = 1.0f, wild = 0.0f;
+    for (int i = 0; i < 60 * 60; ++i) {
+        const float angle = wind.angle, run = wind.run;
+        wind.advance(1.0f / 60.0f);
+        left = std::min(left, wind.angle); right = std::max(right, wind.angle);
+        calm = std::min(calm, wind.gust); wild = std::max(wild, wind.gust);
+        require(wind.run > run && (i == 0 || std::fabs(wind.angle - angle) < 0.05f), "the wind never jumps");
+    }
+    require(left < -0.5f && right > 0.5f && calm < 0.15f && wild > 0.85f, "it veers and gusts");
     std::cout << "PASS\n";
 }

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(Wr64LightningTests LANGUAGES CXX)
+enable_testing()
+get_filename_component(WR64_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+add_executable(wr64_lightning_test lightning_test.cpp)
+target_compile_features(wr64_lightning_test PRIVATE cxx_std_20)
+target_include_directories(wr64_lightning_test PRIVATE "${WR64_ROOT}/include")
+add_test(NAME lightning COMMAND wr64_lightning_test)

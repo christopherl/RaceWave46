@@ -32,6 +32,9 @@
 #include "common/rt64_wr64_water_roundness.h"
 #include "common/rt64_wr64_cloud_coverage_integration.h"
 #include "common/rt64_wr64_sky_detail.h"
+#include "common/rt64_wr64_lens.h"
+#include "common/rt64_wr64_rain.h"
+#include "common/rt64_wr64_lightning.h"
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_raster_sky_scope.h"
 #include "common/rt64_wr64_raster_shadow_scope.h"
@@ -979,6 +982,13 @@ namespace RT64 {
         uint32_t wr64SkyCourse = 0;
         std::memcpy(&wr64SkyCourse, RDRAM + 0xD8170, sizeof(wr64SkyCourse));
         wr64SkyDetail.begin(wr64SkyCourse);
+        const float wr64RainHere = wr64Rain(wr64SkyCourse);
+        bool wr64RainShown = false;
+        static Wr64Thunderstorm wr64Thunderstorm;
+        static float wr64BoltAzimuth = 0.0f;
+        const float wr64LightningHere = wr64Lightning(wr64SkyCourse);
+        float wr64Flash = 0.0f;
+        bool wr64LightningSeen = false;
         for (uint32_t f = 0; f < workload.fbPairCount; f++) {
             auto &fbPair = workload.fbPairs[f];
             for (uint32_t p = 0; p < fbPair.projectionCount; p++) {
@@ -1182,14 +1192,59 @@ namespace RT64 {
                             return true;
                         });
                     }
+                    const auto &desc = gameCall.callDesc;
+                    const bool wr64Sky = proj.type == Projection::Type::Perspective && (wr64RTSkySignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H) ||
+                        wr64RTBackdropSignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H));
+                    if (wr64Sky && wr64LightningHere > 0.0f && proj.transformsIndex < workload.drawData.viewProjTransforms.size() &&
+                        proj.transformsIndex < workload.drawData.viewTransforms.size() && proj.transformsIndex < workload.drawData.rspViewports.size()) {
+                        const hlslpp::float4x4 inverseView = hlslpp::inverse(workload.drawData.viewTransforms[proj.transformsIndex]);
+                        const uint64_t now = wr64LensClock();
+                        if (!wr64LightningSeen) {
+                            wr64LightningSeen = true;
+                            const bool began = wr64Thunderstorm.update(now, wr64LightningHere);
+                            const Wr64Strike strike = wr64CurrentStrike();
+                            // Somewhere ahead, where it can be seen.
+                            if (began) wr64BoltAzimuth = std::atan2(-float(inverseView[2].x), -float(inverseView[2].z)) + (strike.random(3) - 0.5f) * 0.9f;
+                            wr64Flash = strike.light(now, wr64FlashStyle.load(std::memory_order_relaxed));
+                        }
+                        const Wr64Strike strike = wr64CurrentStrike();
+                        auto &sky = workload.drawData.rdpParams.back();
+                        if (wr64Flash > 0.0f && strike.bolt() && sky.wr64SkyU != 0.0f) {
+                            // The sky's combiner has no use for the chroma key; see Wr64Clouds.hlsli.
+                            const hlslpp::float3 horizon = inverseView[3].xyz + hlslpp::float3(std::sin(wr64BoltAzimuth), 0.0f, std::cos(wr64BoltAzimuth)) * 20000.0f;
+                            const hlslpp::float4 clip = hlslpp::mul(hlslpp::float4(horizon, 1.0f), workload.drawData.viewProjTransforms[proj.transformsIndex]);
+                            const auto &viewport = workload.drawData.rspViewports[proj.transformsIndex];
+                            if (float(clip.w) > 1.0f) {
+                                const float height = std::max(std::fabs(float(viewport.scale.y)) * 2.0f, 1.0f);
+                                sky.keyCenter = { float(clip.x / clip.w) * float(viewport.scale.x) / height, -float(clip.y / clip.w) * 0.5f, strike.distance };
+                                sky.keyScale = { 1000.0f + wr64Flash, float(strike.seed % 977), 0.0f };
+                            }
+                        }
+                    }
+                    if (wr64RainHere > 0.0f && !wr64RainShown && proj.type == Projection::Type::Perspective &&
+                        wr64RTSkySignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H)) {
+                        wr64RainShown = true;
+                        wr64ShowRain(wr64RainHere, wr64LensClock());
+                    }
                     if (wr64Storm > 0.0f) {
                         // Heavy clouds: the sky darkens most, the course less.
-                        const auto &d = gameCall.callDesc;
-                        const bool sky = wr64RTSkySignature(d.triangleCount, d.colorCombiner.L, d.colorCombiner.H, d.otherMode.L, d.otherMode.H) ||
-                            wr64RTBackdropSignature(d.triangleCount, d.colorCombiner.L, d.colorCombiner.H, d.otherMode.L, d.otherMode.H);
-                        workload.drawData.rdpParams.back().wr64Shade = 1.0f - wr64Storm * (sky ? 0.66f : 0.30f);
+                        const bool sky = wr64RTSkySignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H) ||
+                            wr64RTBackdropSignature(desc.triangleCount, desc.colorCombiner.L, desc.colorCombiner.H, desc.otherMode.L, desc.otherMode.H);
+                        const float skyShade = 1.0f - wr64Storm * 0.66f, sceneShade = 1.0f - wr64Storm * 0.30f;
+                        // Lightning lights the clouds from within.
+                        workload.drawData.rdpParams.back().wr64Shade = sky ? skyShade + (1.0f - skyShade) * 0.45f * wr64Flash : sceneShade;
+                        if (!sky && desc.otherMode.zUpd()) {
+                            // Haze has the color of the sky behind it. Distant scenery
+                            // fades into the dark clouds instead of standing out white.
+                            // The water, which writes no depth, has its own dark look.
+                            const auto tint = [](float shade, float full) { return shade * (full + (1.0f - full) * shade); };
+                            auto &fog = workload.drawData.rdpParams.back().fogColor;
+                            fog.x = fog.x * (tint(skyShade, 0.72f) / tint(sceneShade, 0.72f));
+                            fog.y = fog.y * (tint(skyShade, 0.96f) / tint(sceneShade, 0.96f));
+                            fog.z = fog.z * (tint(skyShade, 1.16f) / tint(sceneShade, 1.16f));
+                        }
                         auto &spray = workload.drawData.rdpParams.back();
-                        if (!sky && wr64CameraDepth < 0.0f && spray.wr64SkyU == 0.0f && d.otherMode.zCmp() && !d.otherMode.zUpd()) {
+                        if (!sky && wr64CameraDepth < 0.0f && spray.wr64SkyU == 0.0f && desc.otherMode.zCmp() && !desc.otherMode.zUpd()) {
                             spray.wr64SkyU = -3.0e9f;
                             spray.wr64SkyV = wr64CameraDepth;
                         }

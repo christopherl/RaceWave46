@@ -1,3 +1,5 @@
+#include "wr64_thunder.hpp"
+#include "../lib/rt64/src/common/rt64_wr64_lens.h"
 #include "wr64_diagnostic_policy.h"
 #include "wr64_io.hpp"
 #include "wr64_audio_resampler.h"
@@ -228,6 +230,8 @@ void SDLCALL audio_device_callback(void *, Uint8 *out, int len) {
         std::memset(dst + serve, 0, (want - serve) * sizeof(int16_t));
         WR64_DIAGNOSTIC_LOG(audio_state.cb_underrun_samples.fetch_add(want - serve, std::memory_order_relaxed));
     }
+    static wr64::audio::Thunder thunder;
+    thunder.mix(dst, want, audio_state.atomic_output_hz.load(std::memory_order_relaxed), RT64::wr64LensClock());
 #ifdef WR64_ENABLE_FRONTEND
     // Gain belongs at final delivery, so it also affects already queued audio
     // immediately and cannot be applied twice through resampler rate changes.

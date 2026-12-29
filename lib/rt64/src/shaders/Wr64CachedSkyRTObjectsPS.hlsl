@@ -313,7 +313,7 @@ float4 wr64SampleRasterSky(float3 direction) {
 
 float wr64CachedSkyReflectionMultiplier() {
     const float value = wr64QualityOptions.z;
-    return !isfinite(value) || value <= 0 ? 1.0f : clamp(value, 1.0f, 2.0f);
+    return !isfinite(value) || value <= 0 ? 1.0f : min(value, 2.0f);
 }
 
 bool wr64CachedSkyColor(float3 direction, out float4 color, out Wr64SkyLookupDiagnostic diagnostic) {
@@ -455,10 +455,10 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         float fresnel = f0 + (1 - f0) * pow(1 - saturate(dot(n, v)), 5.0f);
         float reflectedAlpha = saturate(fresnel * wr64Strength) * skyColor.a;
         float3 reflectedPremultiplied = reflected * reflectedAlpha;
-        // Boost only the cached sky behind the unchanged translucent beams.
+        // Weigh only the cached sky behind the unchanged translucent beams.
         // Object hits and their validated reflection/shadow response stay intact.
         const float multiplier = wr64CachedSkyReflectionMultiplier();
-        if (multiplier > 1 && cachedSkyColor.a > 0) {
+        if (multiplier != 1 && cachedSkyColor.a > 0) {
             const float extraWeight = (saturate(fresnel * wr64Strength * multiplier) -
                 saturate(fresnel * wr64Strength)) * (1 - beams.a);
             reflectedAlpha += cachedSkyColor.a * extraWeight;

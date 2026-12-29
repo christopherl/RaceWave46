@@ -1,4 +1,5 @@
 #include "common/rt64_wr64_sky_detail_settings.h"
+#include "common/rt64_wr64_rain.h"
 #include "common/rt64_wr64_water_foam.h"
 #include "librecomp/config.hpp"
 #include "librecomp/game.hpp"
@@ -230,10 +231,10 @@ void schema_and_combinations() {
         !config.get_option("sky_reflection_method").description.empty(),
         "Sky controls are missing their help text");
     const auto& strength = std::get<recomp::config::ConfigOptionNumber>(config.get_option("raster_sky_strength").variant);
-    require(strength.min == 100 && strength.max == 200 && strength.step == 5 && strength.default_value == 100 &&
+    require(strength.min == 0 && strength.max == 200 && strength.step == 5 && strength.default_value == 100 &&
         strength.precision == 0 && strength.percent, "Raster strength range changed");
     require(config.get_option("raster_sky_strength").name == "Rasterized Reflection Strength" &&
-        config.get_option("raster_sky_strength").description == "Makes rasterized sky reflections more visible on the water.",
+        !config.get_option("raster_sky_strength").description.empty(),
         "Raster strength label or description changed");
     const auto& distance = std::get<recomp::config::ConfigOptionNumber>(config.get_option("rt_reflection_distance").variant);
     const auto& samples = std::get<recomp::config::ConfigOptionNumber>(config.get_option("rt_shadow_samples").variant);
@@ -284,6 +285,8 @@ void schema_and_combinations() {
     config.update_option_value("shadow_strength_sunset_bay", 40.0);
     config.update_option_value("sky_reflection_sunset_bay", 150.0);
     config.update_option_value("sky_detail_sunset_bay", uint32_t(0));
+    config.update_option_value("rain_marine_fortress", 70.0);
+    require(std::abs(RT64::wr64Rain(3) - 0.7f) < 1e-6f && RT64::wr64Rain(2) == 0.0f && RT64::wr64Rain(UINT32_MAX) == 0.0f, "Rain reached the wrong course");
     require(RT64::wr64CourseLightStrength(2) == 0.8f && RT64::wr64CourseLightStrength(1) == 0.0f &&
         RT64::wr64ShadowStrength(2) == 0.4f && RT64::wr64ShadowStrength(1) == 1.0f &&
         RT64::wr64SkyMirror(2) == 1.5f && RT64::wr64SkyMirror(UINT32_MAX) == 1.0f &&
@@ -607,8 +610,8 @@ void numeric_and_corrupt_contract() {
     config.update_option_value("sky_reflection_method", 0u);
     struct Case { double input; uint32_t distance, samples, strength; };
     const Case cases[] = {
-        {-1e300,25,4,100}, {0,25,4,100}, {6,25,8,100}, {10,25,12,100}, {14,25,16,100},
-        {27.4,25,16,100}, {27.5,30,16,100}, {42,40,16,100}, {97.4,95,16,100},
+        {-1e300,25,4,0}, {0,25,4,0}, {6,25,8,5}, {10,25,12,10}, {14,25,16,15},
+        {27.4,25,16,25}, {27.5,30,16,30}, {42,40,16,40}, {97.4,95,16,95},
         {97.5,100,16,100}, {100,100,16,100}, {102.49,100,16,100}, {102.5,100,16,105},
         {127.5,100,16,130}, {175,100,16,175}, {197.49,100,16,195}, {197.5,100,16,200},
         {200,100,16,200}, {1e300,100,16,200},

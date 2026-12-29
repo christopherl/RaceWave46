@@ -94,6 +94,43 @@ float3 wr64StormGap(float2 uv, float2 unwrap) {
     return open * float3(0.42f, 0.53f, 0.62f) + rim * float3(0.07f, 0.12f, 0.17f);
 }
 
+// Lightning. Every sky layer adds the same light, so none hides it, while the
+// scenery drawn later does. y: height over the horizon, in picture heights.
+float wr64BoltBend(float y, float seed) {
+    // Straight pieces between sharp bends.
+    const uint at = uint(int(floor(y))) * 0x9E3779B1u, own = uint(int(seed)) * 0x85EBCA77u;
+    return lerp(wr64CloudHash(at ^ own), wr64CloudHash((at + 0x9E3779B1u) ^ own), frac(y)) - 0.5f;
+}
+
+float wr64BoltPath(float y, float seed) {
+    return wr64BoltBend(y * 7.0f, seed) * 0.17f + wr64BoltBend(y * 23.0f, seed + 3000.0f) * 0.060f + wr64BoltBend(y * 71.0f, seed + 6000.0f) * 0.018f;
+}
+
+float wr64BoltLine(float off, float wide, float glow) {
+    return exp(-off * off / (wide * wide)) * 1.3f + exp(-off / glow) * 0.30f;
+}
+
+// place: horizon crossing from the middle of the picture, distance. look: 1000 + light, seed.
+float3 wr64Bolt(float2 pixel, float3 place, float3 look) {
+    const float2 size = FbParams.resolution * FbParams.resolutionScale;
+    const float2 q = (pixel - size * 0.5f) / max(size.y, 1.0f) - place.xy;
+    const float scale = lerp(1.0f, 0.55f, place.z), light = look.x - 1000.0f, seed = look.y;
+    const float y = -q.y / scale, x = q.x / scale;
+    if (y < -0.03f || y > 0.75f || abs(x) > 0.6f) return 0.0f;
+    const float pixelSize = 1.0f / max(size.y * scale, 1.0f);
+    const float fade = smoothstep(0.75f, 0.50f, y);
+    float bright = wr64BoltLine(abs(x - wr64BoltPath(y, seed)), max(0.0022f, pixelSize), 0.028f);
+    [unroll] for (int i = 0; i < 3; ++i) {
+        const float a = wr64CloudNoise(float2(seed * 1.7f + 0.5f, i * 3.0f + 0.5f)), b = wr64CloudNoise(float2(seed * 2.3f + 0.5f, i * 5.0f + 40.5f));
+        const float from = 0.18f + 0.15f * i + 0.10f * a, along = from - y, reach = 0.10f + 0.16f * b;
+        if (along <= 0.0f || along >= reach) continue;
+        const float side = b > 0.5f ? 1.0f : -1.0f;
+        const float path = wr64BoltPath(from, seed) + side * along * (0.45f + 0.8f * a) + (wr64BoltPath(y, seed + 40.0f + i) - wr64BoltPath(from, seed + 40.0f + i)) * 0.6f;
+        bright += wr64BoltLine(abs(x - path), max(0.0014f, pixelSize), 0.012f) * 0.6f * (1.0f - along / reach);
+    }
+    return bright * fade * light * lerp(1.3f, 0.7f, place.z) * float3(0.80f, 0.88f, 1.0f);
+}
+
 // Bit depth steps of the wide gradient become invisible.
 float3 wr64Backdrop(float3 color, float2 pixel) {
     const float grain = frac(52.9829189f * frac(dot(pixel, float2(0.06711056f, 0.00583715f)))) - 0.5f;

@@ -434,7 +434,7 @@ namespace RT64 {
     
     void FramebufferRenderer::resetFramebuffers(RenderWorker *worker, bool ubershadersVisible, float ditherNoiseStrength, const RenderMultisampling &multisampling) {
         const auto wr64Quality = getWr64RTSettings();
-        wr64RasterSkyStrength = float(std::clamp(wr64Quality.rasterSkyStrengthPercent, 100u, 200u)) / 100.0f;
+        wr64RasterSkyStrength = float(std::min(wr64Quality.rasterSkyStrengthPercent, 200u)) / 100.0f;
         for (auto &view : wr64RTViews) {
             auto *rt = &view;
             rt->projection = UINT32_MAX;
@@ -2719,7 +2719,7 @@ namespace RT64 {
                 rt->params.strength = (rasterSkyScope && !rayScope ? wr64RasterSkyStrength : 1.0f) * wr64SkyMirror(p.curWorkload->wr64RtCourse);
                 // Torn water mirrors little of the sky.
                 if (rt->capFoam) rt->params.strength = float(rt->params.strength) * (1.0f - 0.5f * rt->capFoam->storm);
-                rt->params.qualityOptions.z = rasterSkyScope && rayScope ? wr64RasterSkyStrength : 0.0f;
+                rt->params.qualityOptions.z = rasterSkyScope && rayScope ? std::max(wr64RasterSkyStrength, 0.001f) : 0.0f; // Zero means unused.
                 rt->skyScopeSeen |= rasterSkyScope || (p.curWorkload->wr64RtSkyReflectionScope &&
                     !wr64D3D12DiagnosticSkyDisabled(wr64RTShaderFormat == RenderShaderFormat::DXIL));
                 rt->workload = p.curWorkload->workloadId;
@@ -5621,7 +5621,7 @@ namespace RT64 {
                         std::memcpy(rt->rasterReflectionParams.reflectedRows, reflected.rows, sizeof(reflected.rows));
                         std::memcpy(rt->rasterReflectionParams.plane, reflected.clipPlane, sizeof(reflected.clipPlane));
                         rt->rasterReflectionParams.options[0] = 1.0f;
-                        rt->rasterReflectionParams.options[1] = 1.0f;
+                        rt->rasterReflectionParams.options[1] = std::min(wr64RasterSkyStrength, 1.0f);
                         rt->rasterReflectionParams.options[2] = 64.0f;
                         rt->rasterReflectionParams.options[3] = 0.5f;
                     }

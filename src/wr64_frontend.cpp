@@ -54,6 +54,8 @@
 #include "common/rt64_wr64_far_water_distance.h"
 #include "common/rt64_wr64_cloud_coverage_settings.h"
 #include "common/rt64_wr64_sky_detail_settings.h"
+#include "common/rt64_wr64_rain.h"
+#include "common/rt64_wr64_lightning.h"
 #include "common/rt64_wr64_lens.h"
 #include "common/rt64_wr64_wave_distance.h"
 #include "common/rt64_wr64_ui_filter_diagnostics.h"
@@ -362,6 +364,12 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
         percent("shadow_strength", "Shadow Strength",
             "How dark the added shadows are on this course. 100% is the usual strength. Requires Rasterized or Ray Traced Shadows. Applies immediately.",
             100.0, 100.0, RT64::setWr64ShadowStrength);
+        percent("rain", "Rain",
+            "Lets it rain on this course, with drops on the camera while Water On Camera is on. 0% keeps it dry. Purely visual. Applies immediately.",
+            100.0, 0.0, RT64::setWr64Rain);
+        percent("lightning", "Lightning and Thunder",
+            "Brings lightning to this course and thunder after it, the later the farther away it was. Higher values strike more often; 0% keeps the sky quiet. Lightning Flashes softens or removes the bright light. Purely visual and audible. Applies immediately.",
+            100.0, 0.0, RT64::setWr64Lightning);
         const std::string sky = course_water_option("sky_detail", course);
         enhancementsConfig.add_enum_option(sky, "Sky Detail" + suffix,
             "Enhanced replaces the repeating cloud texture of this course with computed clouds that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. Applies immediately.",
@@ -765,8 +773,8 @@ void configure() {
             "Both methods require Direct3D 12. Rasterized provides a cheaper sky reflection without hardware ray tracing. Ray Traced requires compatible ray-tracing hardware. Either sky method works with any Water Reflections choice.",
             {{0u, "Rasterized"}, {1u, "RayTraced", "Ray Traced"}}, 1u);
         enhancementsConfig.add_number_option("raster_sky_strength", "Rasterized Reflection Strength",
-            "Makes rasterized sky reflections more visible on the water.",
-            100.0, 200.0, 5.0, 0, true, 100.0);
+            "How strongly the water mirrors the sky with rasterized reflections. Below 100% rasterized reflections of scenery and objects weaken along with it.",
+            0.0, 200.0, 5.0, 0, true, 100.0);
         enhancementsConfig.add_enum_option("shadow_method", "Shadows",
             "Original keeps the game's shadows. Rasterized and Ray Traced require Direct3D 12. Rasterized adds soft shadows to water and shore with any Water Reflections choice, without hardware ray tracing. Ray Traced requires compatible ray-tracing hardware and Ray Traced water reflections. Two-player support requires Enhanced visual detail before loading the race. Unavailable saved choices use Original shadows until their requirements are met.",
             {{0u, "Original"}, {1u, "Rasterized"}, {2u, "RayTraced", "Ray Traced"}}, 0u);
@@ -825,6 +833,14 @@ void configure() {
             [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {
                 RT64::setWr64Lens(std::get<uint32_t>(value) == 1U);
+            });
+        enhancementsConfig.add_enum_option("lightning_flashes", "Lightning Flashes",
+            "Full flickers like real lightning. Soft lights the scene slowly and faintly, without flicker. Off leaves only the thunder. Choose Soft or Off if flashing light is unpleasant or harmful to you. Applies immediately.",
+            {{0u, "Off"}, {1u, "Soft"}, {2u, "Full"}}, 2u);
+        enhancementsConfig.add_option_change_callback("lightning_flashes",
+            [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                recomp::config::OptionChangeContext) {
+                RT64::wr64FlashStyle.store(RT64::Wr64FlashStyle(std::min(std::get<uint32_t>(value), 2u)), std::memory_order_relaxed);
             });
         enhancementsConfig.add_enum_option("cloud_coverage", "Cloud coverage",
             "Extended draws clouds beyond their original boundary. Applies immediately where clouds are present. In two-player races, Enhanced visual detail restores the cloud layers this setting extends.",

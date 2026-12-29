@@ -118,7 +118,7 @@ namespace RT64 {
     }
 
     inline void setWr64RasterSkyStrength(double percent) {
-        const uint32_t selected = std::isfinite(percent) ? Wr64RTSettingsDetail::quantize(percent, 100u, 200u, 5u) : 100u;
+        const uint32_t selected = std::isfinite(percent) ? Wr64RTSettingsDetail::quantize(percent, 0u, 200u, 5u) : 100u;
         Wr64RTSettingsDetail::setField(Wr64RTSettingsDetail::RasterSkyStrengthMask,
             selected << Wr64RTSettingsDetail::RasterSkyStrengthShift);
     }

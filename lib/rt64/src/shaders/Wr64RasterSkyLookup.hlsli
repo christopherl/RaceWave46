@@ -64,7 +64,7 @@ float4 wr64NativeMaterialValues(uint drawIndex, float2 uv, float4 shade,
         blender.fogColor = rdp.fogColor;
         blender.shadeAlpha = shade.a;
         color = Blender::run(om, rp.flags, blender, color, false);
-        if (rdp.wr64Shade > 0.0f) color.rgb *= rdp.wr64Shade * lerp(float3(0.72f, 0.96f, 1.16f), 1.0f, rdp.wr64Shade);
+        if (rdp.wr64Shade > 0.0f) color.rgb *= wr64StormTint(rdp.wr64Shade);
     }
     return saturate(color);
 }

@@ -3,6 +3,8 @@
 //
 
 #include "common/rt64_wr64_lens.h"
+#include "common/rt64_wr64_rain.h"
+#include "common/rt64_wr64_lightning.h"
 #include "rt64_vi_renderer.h"
 #include "../../../../include/wr64_diagnostic_policy.h"
 
@@ -204,6 +206,19 @@ namespace RT64 {
         pushConstants.wr64LensAge = lens.age;
         pushConstants.wr64LensStrength = lens.strength;
         pushConstants.wr64LensSeed = lens.seed;
+        static Wr64RainFade rainFade;
+        const uint64_t rainClock = wr64LensClock();
+        const float rain = p.outputRegion.enabled ? 0.0f : rainFade.update(rainClock);
+        pushConstants.wr64RainAir = rain;
+        pushConstants.wr64RainLens = wr64LensSetting.load(std::memory_order_relaxed) ? rain : 0.0f;
+        pushConstants.wr64RainAngle = rainFade.wind().angle;
+        pushConstants.wr64RainRun = rainFade.wind().run;
+        pushConstants.wr64RainGust = rainFade.wind().gust;
+        // The scene was built a moment ago; its sky and this light belong together.
+        pushConstants.wr64Flash = p.outputRegion.enabled || rainClock < 70 ? 0.0f :
+            wr64CurrentStrike().light(rainClock - 70, wr64FlashStyle.load(std::memory_order_relaxed));
+        // Starts over every ten minutes to stay exact.
+        pushConstants.wr64RainTime = float(rainClock % 600000) / 1000.0f;
 
         p.commandList->setPipeline(shader->pipeline.get());
         p.commandList->setGraphicsPipelineLayout(shader->pipelineLayout.get());

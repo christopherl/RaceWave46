@@ -48,7 +48,7 @@ inline std::string course_water_option(const char* property, uint32_t course) {
 
 // Everything a course can set for itself.
 inline constexpr std::array CourseProperties = {"water_mood", "water_detail", "wave_roundness", "water_effects",
-    "sky_reflection", "course_light", "shadow_strength", "sky_detail"};
+    "sky_reflection", "course_light", "shadow_strength", "rain", "lightning", "sky_detail"};
 
 // The storm of Marine Fortress takes the place of a mood.
 inline bool course_has_option(const char* property, uint32_t course) {

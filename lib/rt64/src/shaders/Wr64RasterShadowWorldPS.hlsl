@@ -45,7 +45,7 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         if (!isfinite(fogAmount) || fogAmount < 0 || fogAmount > 1 ||
             !all(isfinite(fogColor)) || any(fogColor < 0) || any(fogColor > 1)) return;
         if (fogAmount == 1 && wr64DebugView != 5) return;
-        fogContribution = fogAmount * fogColor;
+        fogContribution = fogAmount * fogColor * wr64StormTint(instanceRDPParams[instanceIndex].wr64Shade);
     }
 
     // Shore draws retain their original index range (the renderer excludes
