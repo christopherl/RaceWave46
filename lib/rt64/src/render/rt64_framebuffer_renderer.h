@@ -39,6 +39,7 @@
 #include "rt64_wr64_raster_reflection.h"
 #include "rt64_wr64_water_depth.h"
 #include "rt64_wr64_gloss.h"
+#include "rt64_wr64_shafts.h"
 #include "rt64_wr64_motion_blur.h"
 
 #if RT_ENABLED
@@ -284,6 +285,10 @@ namespace RT64 {
         Wr64GlossPipeline wr64GlossPipeline;
         const RenderPipeline *wr64GlossReady = nullptr; // This frame, while a course is shown.
         uint32_t wr64GlossFramebuffer = UINT32_MAX;
+        Wr64ShaftPipeline wr64ShaftPipeline;
+        const RenderPipeline *wr64ShaftReady = nullptr; // Until it is drawn.
+        // Where it is drawn: after the last draw of the course's camera.
+        uint32_t wr64ShaftFramebuffer = UINT32_MAX, wr64ShaftView = UINT32_MAX, wr64ShaftLast = UINT32_MAX;
         Wr64RTWorldShadowPipelines wr64RTWorldShadowPipelines;
         Wr64MotionBlur wr64MotionBlur;
         struct Wr64MotionDrawParams {

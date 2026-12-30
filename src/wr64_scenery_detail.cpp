@@ -1,5 +1,6 @@
 #include "wr64_scenery_detail.hpp"
 #include "wr64_scenery_geometry.hpp"
+#include "wr64_palm_texture.hpp"
 #include "wr64_tree_texture.hpp"
 #include "common/rt64_wr64_wind.h"
 #include "librecomp/addresses.hpp"
@@ -28,7 +29,7 @@ constexpr std::array<uint32_t, 8> WoodLists = {0xE5F0, 0xE440, 0xE2B0, 0xE118, 0
 constexpr uint32_t WallTexture = 0x0E007000;
 
 std::array<std::atomic_bool, 16> selected{};
-struct { uint8_t* rdram = nullptr; uint32_t base = 0; uint32_t half = 0; } arena;
+struct { uint8_t* rdram = nullptr; uint32_t base = 0, half = 0, cursor = 0; } arena; // The cursor is zero until a course takes its half.
 
 using Command = std::array<uint32_t, 2>;
 uint32_t word(uint8_t* rdram, uint32_t address) { return MEM_W(0, S32(address)); }
@@ -97,10 +98,21 @@ uint32_t loadCommand(uint32_t vertices) { return 0x04000000u | (vertices << 9) |
 
 bool ready(uint8_t* rdram) {
     if (arena.rdram == rdram) return arena.base != 0;
-    arena = {rdram, 0, 0};
+    arena = {rdram, 0, 0, 0};
     auto* memory = static_cast<uint8_t*>(recomp::alloc(rdram, ArenaBytes));
     if (memory) arena.base = 0x80000000u + ((uint32_t(memory - rdram) + 15) & ~15u);
     return memory != nullptr;
+}
+
+// Room in the half of the course that loads; none if it is full.
+uint32_t room(uint8_t* rdram, size_t bytes) {
+    constexpr uint32_t Half = ArenaBytes / 2 - 16;
+    if (bytes > Half || !ready(rdram)) return 0;
+    if (arena.cursor == 0) {
+        arena.half ^= 1;
+        arena.cursor = arena.base + arena.half * Half;
+    }
+    return arena.cursor + bytes <= arena.base + (arena.half + 1) * Half ? arena.cursor : 0;
 }
 
 // Writes a display list of its own that is skipped while out of sight.
@@ -135,10 +147,10 @@ uint32_t model(uint8_t* rdram, uint32_t& cursor, const std::vector<Quad>& quads)
 }
 
 // Own leaves and bark, set up as the game does its textures.
-uint32_t writePicture(uint8_t* rdram, uint32_t& cursor) {
+uint32_t writePicture(uint8_t* rdram, uint32_t& cursor, const std::array<uint16_t, 2048>& texels = TreeTexels) {
     const uint32_t picture = cursor;
-    for (size_t i = 0; i < TreeTexels.size(); i += 4)
-        put(rdram, cursor, {(uint32_t(TreeTexels[i]) << 16) | TreeTexels[i + 1], (uint32_t(TreeTexels[i + 2]) << 16) | TreeTexels[i + 3]});
+    for (size_t i = 0; i < texels.size(); i += 4)
+        put(rdram, cursor, {(uint32_t(texels[i]) << 16) | texels[i + 1], (uint32_t(texels[i + 2]) << 16) | texels[i + 3]});
     return picture;
 }
 void usePicture(uint8_t* rdram, uint32_t& cursor, uint32_t picture) {
@@ -178,9 +190,9 @@ void drakeLake(uint8_t* rdram, uint32_t bank) {
     const std::vector<Grove> groves = plant(walls, ground);
     size_t bytes = 4096 + TreeTexels.size() * 2;
     for (const Grove& grove : groves) bytes += modelBytes(grove.quads.size());
-    if (groves.empty() || bytes > ArenaBytes / 2 - 16 || !ready(rdram)) return;
-    arena.half ^= 1;
-    uint32_t cursor = arena.base + arena.half * (ArenaBytes / 2 - 16);
+    if (groves.empty()) return;
+    uint32_t cursor = room(rdram, bytes);
+    if (!cursor) return;
 
     std::vector<uint32_t> lists;
     for (const Grove& grove : groves) lists.push_back(model(rdram, cursor, grove.quads));
@@ -194,6 +206,7 @@ void drakeLake(uint8_t* rdram, uint32_t bank) {
     put(rdram, cursor, {0xB8000000u, 0});
 
     lead(rdram, bank + WoodRoot, root);
+    arena.cursor = cursor;
 }
 
 // Sunset Bay: what its walls only show in paint is raised out of them. Each list
@@ -287,9 +300,8 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
         lists.push_back(std::move(list));
         if (!moored.empty()) { bytes += modelBytes(moored.size()) + 8; moorings.push_back(std::move(moored)); }
     }
-    if (bytes > ArenaBytes / 2 - 16 || !ready(rdram)) return;
-    arena.half ^= 1;
-    uint32_t cursor = arena.base + arena.half * (ArenaBytes / 2 - 16);
+    uint32_t cursor = room(rdram, bytes);
+    if (!cursor) return;
     std::vector<uint32_t> entries, piles;
     for (const List& list : lists) {
         std::vector<uint32_t> models;
@@ -316,6 +328,108 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
     }
     put(rdram, cursor, {0xB8000000u, 0});
     lead(rdram, bank + Root, root);
+    arena.cursor = cursor;
+}
+
+// The pictures palms are made of, whole ones or trunk and crown.
+struct PalmPicture { uint32_t course, texture; bool crown; };
+constexpr std::array PalmPictures = {
+    PalmPicture{0, 0x0D019DB0, false}, PalmPicture{0, 0x0D01ADB0, true}, PalmPicture{0, 0x0D01BDB0, true},
+    PalmPicture{1, 0x0D005000, false}, PalmPicture{1, 0x0D007000, true}, PalmPicture{1, 0x0D008000, true}, PalmPicture{1, 0x0D006000, true},
+    PalmPicture{2, 0x0D00A100, true}, PalmPicture{6, 0x0D00A800, true}, PalmPicture{7, 0x0D004000, true},
+};
+const PalmPicture* palmPicture(uint32_t course, uint32_t texture) {
+    for (const PalmPicture& p : PalmPictures) if (p.course == course && p.texture == texture) return &p;
+    return nullptr;
+}
+// Takes the painted palms out of a list that walk() has found sound.
+void clearPalms(uint8_t* rdram, uint32_t bank, uint32_t course, uint32_t offset, uint32_t& texture) {
+    for (;; offset += 8) {
+        const uint32_t at = bank + offset, w0 = word(rdram, at), w1 = word(rdram, at + 4), opcode = w0 >> 24;
+        if (opcode == 0xB8) return;
+        if (opcode == 0xFD) texture = w1;
+        if (opcode == 0x06) {
+            clearPalms(rdram, bank, course, w1 & 0xFFFFFF, texture);
+            if ((w0 >> 16) & 0xFF) return;
+        }
+        if ((opcode == 0xBF || opcode == 0xB5 || opcode == 0xB1) && palmPicture(course, texture)) {
+            uint32_t here = at;
+            put(rdram, here, {0, 0});
+        }
+    }
+}
+
+// Real palms in the place of the painted ones.
+void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
+    const uint32_t bytes = word(rdram, SceneryBytes + course * 4);
+    if (bytes < 8 || bytes > 0x40000u) return;
+    std::vector<Ground> triangles;
+    std::vector<uint32_t> roots;
+    uint32_t home = 0; // The list with the crowns; the last such call in it.
+    size_t after = 0;
+    for (uint32_t table : SceneryRoots) {
+        const uint32_t root = word(rdram, table + course * 4);
+        if ((root >> 24) != 0x0D || std::find(roots.begin(), roots.end(), root & 0xFFFFFF) != roots.end()) continue;
+        const uint32_t start = root & 0xFFFFFF;
+        bool any = false;
+        // One that leads elsewhere already has no palms left to find.
+        if (start + 8 <= bytes && word(rdram, bank + start) == 0x00525464u) continue;
+        if (!walk(rdram, bank, bytes, start, [&](uint32_t texture, const std::array<Corner, 3>& t) {
+            const PalmPicture* picture = palmPicture(course, texture);
+            if (!picture) return;
+            any = true;
+            if (picture->crown) home = start;
+            triangles.push_back({Point{t[0].x, t[0].y, t[0].z}, Point{t[1].x, t[1].y, t[1].z}, Point{t[2].x, t[2].y, t[2].z}});
+        })) return;
+        if (any) roots.push_back(start);
+    }
+    if (!home) return;
+    std::vector<Command> commands;
+    for (uint32_t at = home;; at += 8) {
+        if (at + 8 > bytes || commands.size() > 64) return;
+        const Command c{word(rdram, bank + at), word(rdram, bank + at + 4)};
+        if (c[0] == 0xB8000000u) break;
+        commands.push_back(c);
+        bool crowns = false;
+        if (c[0] == 0x06000000u) walk(rdram, bank, bytes, c[1] & 0xFFFFFF, [&](uint32_t texture, const std::array<Corner, 3>&) {
+            const PalmPicture* picture = palmPicture(course, texture);
+            crowns |= picture && picture->crown;
+        });
+        if (crowns) after = commands.size();
+    }
+    if (commands.size() < 4 || after == 0) return; // No room for the way out.
+
+    const std::vector<Palm> found = palms_of(triangles);
+    std::vector<std::vector<Quad>> models;
+    size_t needed = 4096 + PalmTexels.size() * 2 + commands.size() * 8;
+    for (const Palm& palm : found) {
+        models.emplace_back();
+        grow(palm, models.back());
+        needed += modelBytes(models.back().size()) + 8;
+    }
+    if (models.empty()) return;
+    uint32_t cursor = room(rdram, needed);
+    if (!cursor) return;
+    std::vector<uint32_t> lists;
+    for (const auto& quads : models) lists.push_back(model(rdram, cursor, quads));
+    const uint32_t picture = writePicture(rdram, cursor, PalmTexels), root = cursor;
+    // These courses light their palms; the models bring their own light.
+    const bool lit = course == 2 || course == 7;
+    for (size_t i = 0; i < commands.size(); ++i) {
+        put(rdram, cursor, commands[i]);
+        if (i + 1 != after) continue;
+        if (lit) put(rdram, cursor, {0xB6000000u, 0x00020000u});
+        usePicture(rdram, cursor, picture);
+        for (uint32_t list : lists) put(rdram, cursor, {0x06000000u, list});
+        if (lit) put(rdram, cursor, {0xB7000000u, 0x00020000u});
+    }
+    put(rdram, cursor, {0xB8000000u, 0});
+    arena.cursor = cursor;
+    for (uint32_t start : roots) {
+        uint32_t texture = 0;
+        clearPalms(rdram, bank, course, start, texture);
+    }
+    lead(rdram, bank + home, root);
 }
 
 // Painted plants and what the wind does to them: how far their tips bend and
@@ -390,6 +504,8 @@ void course_loaded(uint8_t* rdram) {
     if (bank < 0x80000000u || (bank & 7) || bank > 0x80800000u - 0x40000u) return;
     if (sways(course)) letSway(rdram, course, bank);
     if (!available(course) || !selected[course].load(std::memory_order_relaxed)) return;
+    arena.cursor = 0;
+    palms(rdram, course, bank);
     if (course == 2) sunsetBay(rdram, bank);
     if (course == 4) drakeLake(rdram, bank);
 }

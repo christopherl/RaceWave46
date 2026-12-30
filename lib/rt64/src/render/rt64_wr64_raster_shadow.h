@@ -30,7 +30,7 @@ namespace RT64 {
         const RenderPipeline *nativeWater(bool compare, bool write, bool coverageAdd);
         const RenderPipeline *world(bool compare, bool write, bool coverageAdd,
             bool culling, bool NoN, bool alphaBlend);
-        const RenderPipeline *worldDepth(bool culling, bool NoN); // Depth only, ahead of world().
+        const RenderPipeline *worldDepth(bool culling, bool NoN, bool holes); // Depth only, ahead of world().
         Wr64RTPrewarmStatus prewarm();
         void waitForPending();
         void reset(); // GPU users and the old pipeline layout must be idle.

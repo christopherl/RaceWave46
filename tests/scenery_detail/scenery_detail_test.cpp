@@ -1,4 +1,5 @@
 #include "wr64_scenery_geometry.hpp"
+#include "wr64_palm_texture.hpp"
 #include "wr64_tree_texture.hpp"
 #include "common/rt64_wr64_wind.h"
 
@@ -34,6 +35,41 @@ void trees() {
         again[0].quads[0][0].position == groves[0].quads[0][0].position, "the same wood grows every time");
     require(plant(walls, {}).empty(), "no trees without ground");
     require(plant(walls, {Ground{Point{-500, 0, 0}, Point{2500, 0, 0}, Point{2500, 0, 900}}}).empty(), "no trees in the water");
+}
+
+void palms() {
+    // Two crossed pictures, as the game draws a palm, beside another in three parts.
+    const auto picture = [](std::vector<Ground>& out, Point a, Point b, float high) {
+        const Point c{b[0], b[1] + high, b[2]}, d{a[0], a[1] + high, a[2]};
+        out.push_back({a, b, c}); out.push_back({a, c, d});
+    };
+    std::vector<Ground> painted;
+    picture(painted, {-50, 40, 0}, {50, 40, 0}, 200); picture(painted, {0, 40, -50}, {0, 40, 50}, 200);
+    picture(painted, {1000, 20, 0}, {1024, 20, 0}, 349);
+    picture(painted, {892, 289, 0}, {1132, 289, 0}, 120); picture(painted, {892, 409, 0}, {1132, 409, 0}, 120);
+    auto found = palms_of(painted);
+    require(found.size() == 2, "each palm is found once");
+    if (found[0].size > found[1].size) std::swap(found[0], found[1]);
+    require(std::fabs(found[0].size - 200) < 1 && std::fabs(found[1].size - 509) < 1, "with its size");
+    require(std::fabs(found[0].foot[0]) < 1 && std::fabs(found[0].foot[1] - 40) < 1 && std::fabs(found[1].crown[0] - 1012) < 1, "and in its place");
+    require(palms_of({}).empty(), "no palms without pictures");
+    for (const Palm& palm : found) {
+        std::vector<Quad> quads, again;
+        grow(palm, quads); grow(palm, again);
+        require(quads.size() > 100 && quads.size() < 260, "a palm is light enough");
+        require(again.size() == quads.size() && again[60][2].position == quads[60][2].position, "it grows the same every time");
+        size_t still = 0, moving = 0;
+        for (const Quad& quad : quads) for (const Vertex& v : quad) {
+            require(std::fabs(v.position[0] - palm.foot[0]) < palm.size * 0.65f && std::fabs(v.position[2] - palm.foot[2]) < palm.size * 0.65f, "it stays in its place");
+            require(v.position[1] > palm.foot[1] - palm.size * 0.1f && v.position[1] < palm.foot[1] + palm.size * 1.25f, "it is as high as the painted one");
+            require(v.texcoord[0] >= 0 && v.texcoord[0] < 64 * 32 && v.texcoord[1] >= 0 && v.texcoord[1] < 32 * 32, "it stays on its picture");
+            v.motion ? ++moving : ++still;
+        }
+        require(still > 0 && moving > still * 5, "only its foot stands still");
+    }
+    int clear = 0;
+    for (int i = 0; i < 2048; ++i) { clear += !(PalmTexels[i] & 1); require(i / 64 < 22 || (PalmTexels[i] & 1), "bark is solid"); }
+    require(clear > 200 && clear < 1100, "fronds are cut out");
 }
 
 Wall wall(float width, float height) {
@@ -92,7 +128,7 @@ void wind() {
 }
 
 int main() {
-    trees(); reliefs(); wind();
+    trees(); palms(); reliefs(); wind();
     int clear = 0;
     for (int i = 0; i < 2048; ++i) { clear += !(TreeTexels[i] & 1); require(i % 64 < 46 || (TreeTexels[i] & 1), "bark is solid"); }
     require(clear > 200 && clear < 1100, "leaves are cut out");

@@ -12,7 +12,7 @@
 #include "../lib/rt64/src/common/rt64_wr64_ocean_surf.h"
 #include "../lib/rt64/src/common/rt64_wr64_sea_floor.h"
 
-// Trial: a real ocean for Dolphin Park and a storm for Marine Fortress. The game keeps its water as one grid of
+// A real sea for each course that is selected. The game keeps its water as one grid of
 // heights and vertical speeds, which it draws and floats everything on. Before
 // each of its steps the ocean is taken out again, so the game still simulates
 // the wakes and splashes of the riders itself; afterwards the ocean, one step
@@ -20,6 +20,8 @@
 std::atomic_bool wr64OceanSwellEnabled{ false };
 // Marine Fortress keeps its own waves, with a storm on top of them.
 std::atomic_bool wr64MarineStormEnabled{ false };
+// The other courses, one bit for each.
+std::atomic<uint32_t> wr64OceanCourses{ 0 };
 
 namespace {
 constexpr uint32_t Mask = 0x007FFFFF, Grid = 0x00162420;
@@ -54,7 +56,9 @@ float real(const uint8_t *rdram, uint32_t address) {
 bool wanted(const uint8_t *rdram) {
     const int32_t course = word(rdram, 0x800D8170);
     return (course == DolphinPark && wr64OceanSwellEnabled.load(std::memory_order_relaxed)) ||
-        (course == MarineFortress && wr64MarineStormEnabled.load(std::memory_order_relaxed));
+        (course == MarineFortress && wr64MarineStormEnabled.load(std::memory_order_relaxed)) ||
+        (course >= 0 && course < 9 && course != DolphinPark && course != MarineFortress &&
+            (wr64OceanCourses.load(std::memory_order_relaxed) >> course & 1U) != 0);
 }
 int16_t added(int16_t &value, float amount) {
     const int32_t before = value;
@@ -105,7 +109,7 @@ extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     if (const int32_t course = word(rdram, 0x800D8170); on && ocean.course != course) {
         ocean.course = course;
         ocean.coast = {};
-        ocean.sea = std::make_unique<RT64::Wr64Ocean>(course == MarineFortress ? RT64::Wr64Ocean::stormy() : RT64::Wr64Ocean::Weather());
+        ocean.sea = std::make_unique<RT64::Wr64Ocean>(RT64::Wr64Ocean::of(uint32_t(course)));
         ocean.height.resize(RT64::Wr64Ocean::Cells);
         ocean.speed.resize(RT64::Wr64OceanSwell::Cells);
     }
@@ -129,7 +133,8 @@ extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     ocean.placed = true;
 }
 
-// The course's own swell makers rest while the ocean replaces them.
+// The course's own swell makers rest while the ocean replaces them. The storm
+// leaves them in: a jump over the pier needs its big wave.
 extern "C" uint32_t wr64_ocean_swell_makers(const uint8_t *rdram, uint32_t count) {
-    return wanted(rdram) && word(rdram, 0x800D8170) == DolphinPark ? 0 : count;
+    return wanted(rdram) && word(rdram, 0x800D8170) != MarineFortress ? 0 : count;
 }

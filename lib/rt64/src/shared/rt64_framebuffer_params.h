@@ -32,6 +32,11 @@ namespace interop {
         float4 wr64GlossSky; // In w the light of a strike.
         float4 wr64GlossHorizon; // In w how deep the folds of the riders are.
         float4 wr64GlossSea; // In w how much water darkens the paint.
+        // Light shafts; see Wr64ShaftsPS.hlsl.
+        float4 wr64ShaftEye; // The camera, and how strong.
+        float4 wr64ShaftDepth; // Depth is x over distance plus y; the water's height; seconds.
+        float4 wr64ShaftSun; // Toward it; how many gaps stand around it.
+        float4 wr64ShaftLight;
     };
 #ifdef HLSL_CPU
 };

@@ -26,6 +26,7 @@ namespace RT64 {
         struct Weather {
             Wr64OceanSwell::Sea sea;
             bool surf = true;           // Breakers on the beaches.
+            float surfHeight = SurfHeight;
             float capLimit = 2.75f;     // How much sharper than usual a crest is when it topples.
             float capLife = 3.2f;       // Seconds.
             float drift = 26.0f;        // Of the foam with the wind, units per second.
@@ -44,6 +45,42 @@ namespace RT64 {
             w.pause = 3.0f; w.pauseSpread = 8.0f;
             w.coastShare = 0.45f; w.coastReach = 500.0f;
             w.storm = 1.0f;
+            return w;
+        }
+        // The sea of each course, by the game's own numbers.
+        static Weather of(uint32_t course) {
+            Weather w;
+            switch (course) {
+            case 1: // Sunny Beach: a light breeze, low breakers.
+                w.sea.longest = 1700.0; w.sea.height = 8.0; w.surfHeight = 30.0f;
+                w.groupHeight = 15.0f; w.groupSpread = 9.0f; w.pause = 12.0f; w.pauseSpread = 18.0f;
+                break;
+            case 2: // Sunset Bay: long evening swell from far out.
+                w.sea.longest = 2300.0; w.sea.shortest = 300.0; w.sea.height = 11.5; w.sea.choppiness = 0.8; w.surfHeight = 38.0f;
+                w.groupHeight = 27.0f; w.groupSpread = 14.0f; w.capLimit = 3.0f;
+                break;
+            case 3: return stormy();
+            case 4: // Drake Lake: ripples on a still lake, nothing that breaks.
+                w.sea.longest = 800.0; w.sea.shortest = 210.0; w.sea.height = 1.8; w.sea.choppiness = 0.3; w.surf = false;
+                w.capLimit = 99.0f; w.groupHeight = 0.0f; w.groupSpread = 0.0f; w.coastShare = 0.4f; w.coastReach = 300.0f;
+                break;
+            case 5: // Port Blue: short chop between the walls of the harbor.
+                w.sea.longest = 1000.0; w.sea.shortest = 210.0; w.sea.height = 6.5; w.surf = false;
+                w.capLimit = 3.2f; w.groupHeight = 10.0f; w.groupSpread = 8.0f; w.coastShare = 0.4f; w.coastReach = 450.0f;
+                break;
+            case 6: // Twilight City: night wind over the canals.
+                w.sea.longest = 1200.0; w.sea.shortest = 220.0; w.sea.height = 5.5; w.surf = false;
+                w.capLimit = 3.1f; w.groupHeight = 11.0f; w.groupSpread = 8.0f; w.coastShare = 0.25f; w.coastReach = 400.0f;
+                break;
+            case 7: // Southern Island: the open ocean rolls onto the reef.
+                w.sea.longest = 2200.0; w.sea.height = 14.0;
+                w.groupHeight = 30.0f; w.groupSpread = 15.0f; w.pause = 6.0f; w.pauseSpread = 12.0f; w.capLimit = 2.5f;
+                break;
+            case 8: // Glacier Coast: slow, heavy, round swell between the floes.
+                w.sea.longest = 2300.0; w.sea.shortest = 340.0; w.sea.height = 9.0; w.sea.choppiness = 0.55; w.surf = false;
+                w.capLimit = 3.3f; w.groupHeight = 20.0f; w.groupSpread = 12.0f; w.coastShare = 0.3f; w.coastReach = 600.0f;
+                break;
+            }
             return w;
         }
 
@@ -96,7 +133,7 @@ namespace RT64 {
                 // No two waves are alike, along the beach or one after another.
                 const float set = 0.72f + 0.28f * std::sin(number * 0.9f), own = scatter(id);
                 const float patch = 0.82f + 0.18f * std::sin(s.along * (1.6f + own) + own * 40.0f);
-                const float wanted = SurfHeight * (0.45f + 0.55f * own) * set * patch * s.exposure * smooth(SurfReach, 420.0f, s.distance);
+                const float wanted = weather_.surfHeight * (0.45f + 0.55f * own) * set * patch * s.exposure * smooth(SurfReach, 420.0f, s.distance);
                 // Higher than the water is deep: the wave has broken.
                 const float limit = depth * 0.62f + 3.0f;
                 const float broken = smooth(0.65f, 1.0f, wanted / limit);

@@ -338,6 +338,7 @@ set (SOURCES
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_volume_clouds.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_glow.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_gloss.cpp"
+    "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_shafts.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_reflection.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_water_depth.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_motion_blur.cpp"
@@ -553,6 +554,8 @@ if (WIN32)
     build_shader_dxil(rt64 "src/shaders/Wr64GlowPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64GlossVS.hlsl" "${DXC_VS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64GlossPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64ShaftsPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64ShaftsPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64ShaftsPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterSkyWaterPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64WaterDetailPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64WaterDetailPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64WaterDetailPSMS.hlsl" "-D MULTISAMPLING")
@@ -579,6 +582,8 @@ if (WIN32)
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWaterPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWaterPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64RasterShadowWaterPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWorldPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64WorldCutoutDepthPS.hlsl" "${DXC_PS_OPTS}")
+    build_shader_dxil(rt64 "src/shaders/Wr64WorldCutoutDepthPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64WorldCutoutDepthPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWorldPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64RasterShadowWorldPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64WaterReflectionPS.hlsl" "${WR64_RT_PS_OPTS}" "src/shaders/Wr64WaterReflectionPSRasterShadow.hlsl" "-D WR64_RASTER_SHADOWS")
     build_shader_dxil(rt64 "src/shaders/Wr64WaterReflectionPS.hlsl" "${WR64_RT_PS_OPTS}" "src/shaders/Wr64WaterReflectionPSRasterShadowMS.hlsl" "-D WR64_RASTER_SHADOWS" "-D MULTISAMPLING")

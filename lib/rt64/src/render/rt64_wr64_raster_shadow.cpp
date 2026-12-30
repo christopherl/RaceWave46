@@ -11,6 +11,8 @@
 #include "shaders/Wr64RasterShadowCapturePS.hlsl.dxil.h"
 #include "shaders/Wr64RasterShadowWorldPS.hlsl.dxil.h"
 #include "shaders/Wr64RasterShadowWorldPSMS.hlsl.dxil.h"
+#include "shaders/Wr64WorldCutoutDepthPS.hlsl.dxil.h"
+#include "shaders/Wr64WorldCutoutDepthPSMS.hlsl.dxil.h"
 #include "shaders/Wr64WorldShadowVS.hlsl.dxil.h"
 #include "shaders/Wr64WaterReflectionVS.hlsl.dxil.h"
 #include "shaders/Wr64WaterCurveGS.hlsl.dxil.h"
@@ -30,8 +32,8 @@
 
 namespace RT64 {
     class Wr64RasterShadowPipelineCache {
-        static constexpr size_t MaxConfigurations = 32, KeysPerConfiguration = 77;
-        static constexpr uint32_t CaptureKey = 72, DepthKey = 73; // Depth: with and without culling and near clip.
+        static constexpr size_t MaxConfigurations = 32, KeysPerConfiguration = 81;
+        static constexpr uint32_t CaptureKey = 72, DepthKey = 73; // Depth: with and without culling, near clip and holes.
         struct Configuration {
             size_t slot = 0;
             RenderDevice *device = nullptr;
@@ -39,7 +41,7 @@ namespace RT64 {
             RenderMultisampling samples{};
             Wr64RasterShadowWaterMode mode = Wr64RasterShadowWaterMode::Native;
             bool hdr = false, attempted = false;
-            std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, worldVS, worldPS, captureVS, capturePS;
+            std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, worldVS, worldPS, cutoutPS, captureVS, capturePS;
         };
         struct Result { std::unique_ptr<RenderPipeline> pipeline; };
         bool async_ = true, capacityReported_ = false;
@@ -66,6 +68,8 @@ namespace RT64 {
                 c.capturePS = ps(Wr64RasterShadowCapturePSBlobDXIL, sizeof(Wr64RasterShadowCapturePSBlobDXIL));
                 c.worldPS = ms ? ps(Wr64RasterShadowWorldPSMSBlobDXIL, sizeof(Wr64RasterShadowWorldPSMSBlobDXIL)) :
                     ps(Wr64RasterShadowWorldPSBlobDXIL, sizeof(Wr64RasterShadowWorldPSBlobDXIL));
+                c.cutoutPS = ms ? ps(Wr64WorldCutoutDepthPSMSBlobDXIL, sizeof(Wr64WorldCutoutDepthPSMSBlobDXIL)) :
+                    ps(Wr64WorldCutoutDepthPSBlobDXIL, sizeof(Wr64WorldCutoutDepthPSBlobDXIL));
                 switch (c.mode) {
                 case Wr64RasterShadowWaterMode::Native:
                     c.waterPS = ms ? ps(Wr64RasterShadowWaterPSMSBlobDXIL, sizeof(Wr64RasterShadowWaterPSMSBlobDXIL)) : ps(Wr64RasterShadowWaterPSBlobDXIL, sizeof(Wr64RasterShadowWaterPSBlobDXIL));
@@ -89,7 +93,7 @@ namespace RT64 {
                 }
 #endif
             }
-            return c.waterVS && c.waterGS && c.waterPS && c.worldVS && c.worldPS && c.captureVS && c.capturePS;
+            return c.waterVS && c.waterGS && c.waterPS && c.worldVS && c.worldPS && c.cutoutPS && c.captureVS && c.capturePS;
         }
         const Result *request(uint32_t variant) {
             if (!selected_ || variant >= KeysPerConfiguration) return nullptr;
@@ -127,7 +131,8 @@ namespace RT64 {
                             PipelineCreation p{};
                             p.device = c->device; p.pipelineLayout = c->layout;
                             p.vertexShader = c->worldVS.get();
-                            p.zCmp = p.zUpd = true;
+                            p.zCmp = p.zUpd = p.depthOnly = true;
+                            if (((variant - DepthKey) & 4) != 0) p.pixelShader = c->cutoutPS.get();
                             p.culling = ((variant - DepthKey) & 1) != 0;
                             p.NoN = ((variant - DepthKey) & 2) != 0;
                             p.usesHDR = c->hdr; p.multisampling = c->samples;
@@ -235,8 +240,8 @@ namespace RT64 {
         return cache_->get(8 + (uint32_t(compare) | (uint32_t(write) << 1) | (uint32_t(coverage) << 2) |
             (uint32_t(culling) << 3) | (uint32_t(NoN) << 4) | (uint32_t(alphaBlend) << 5)));
     }
-    const RenderPipeline *Wr64RasterShadowPipelines::worldDepth(bool culling, bool NoN) {
-        return cache_->get(73 + (uint32_t(culling) | (uint32_t(NoN) << 1)));
+    const RenderPipeline *Wr64RasterShadowPipelines::worldDepth(bool culling, bool NoN, bool holes) {
+        return cache_->get(73 + (uint32_t(culling) | (uint32_t(NoN) << 1) | (uint32_t(holes) << 2)));
     }
     Wr64RTPrewarmStatus Wr64RasterShadowPipelines::prewarm() { return cache_->prewarm(); }
     void Wr64RasterShadowPipelines::waitForPending() { cache_->waitForPending(); }

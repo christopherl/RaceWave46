@@ -4,6 +4,7 @@
 
 #include "common/rt64_wr64_gloss.h"
 #include "common/rt64_wr64_relief.h"
+#include "common/rt64_wr64_shafts.h"
 #include "common/rt64_wr64_shoreline.h"
 #include "common/rt64_wr64_rain.h"
 #include "common/rt64_wr64_lens.h"
@@ -354,6 +355,7 @@ namespace RT64 {
         wr64RasterReflectionPipelines.waitForPending();
         wr64WaterDepthPipeline.waitForPending();
         wr64GlossPipeline.waitForPending();
+        wr64ShaftPipeline.waitForPending();
         wr64VolumeClouds.waitForPending();
         wr64RTWorldShadowPipelines.waitForPending();
         wr64MotionBlur.waitForPending();
@@ -374,6 +376,8 @@ namespace RT64 {
         wr64WaterDepthPipeline.reset();
         wr64GlossPipeline.reset();
         wr64GlossReady = nullptr;
+        wr64ShaftPipeline.reset();
+        wr64ShaftReady = nullptr;
         wr64VolumeClouds.reset();
         wr64RTWorldShadowPipelines.reset();
         wr64MotionBlur.reset();
@@ -562,6 +566,8 @@ namespace RT64 {
         wr64VolumeFramebuffer = UINT32_MAX;
         wr64GlossFramebuffer = UINT32_MAX;
         wr64GlossReady = nullptr;
+        wr64ShaftFramebuffer = wr64ShaftView = wr64ShaftLast = UINT32_MAX;
+        wr64ShaftReady = nullptr;
 
         // Create dummy color target if it hasn't been created yet.
         if (dummyColorTarget == nullptr) {
@@ -1143,8 +1149,26 @@ namespace RT64 {
             switchToGraphicsPipeline();
         };
         
+        // The shafts read the shadow map of the course's view.
+        const bool shaftsHere = wr64ShaftReady != nullptr && wr64ShaftLast != UINT32_MAX && fbStorage->colorTarget != nullptr &&
+            wr64ShaftFramebuffer < framebufferCount && &framebuffer == &framebufferVector[wr64ShaftFramebuffer] &&
+            wr64RTViews[0].framebuffer == wr64ShaftFramebuffer && wr64RTViews[0].prepared && wr64RTViews[0].rasterShadows && wr64RTViews[0].shadowMapRecorded;
+        auto drawShafts = [&]() {
+            switchToDepthRead();
+            switchToGraphicsPipeline();
+            worker->commandList->setGraphicsDescriptorSet(wr64RTViews[0].descriptor->get(), 0);
+            const RenderViewport &port = framebuffer.viewport;
+            worker->commandList->setScissors(RenderRect(int32_t(port.x), int32_t(port.y), int32_t(port.x + port.width), int32_t(port.y + port.height)));
+            worker->commandList->setPipeline(wr64ShaftReady);
+            worker->commandList->setVertexBuffers(0, nullptr, 0, nullptr);
+            worker->commandList->drawInstanced(3, 1, 0, 0);
+            wr64ShaftReady = nullptr;
+            switchToGraphicsPipeline();
+        };
+
         for (uint32_t i : rasterScene.instanceIndices) {
             if (i == wr64MotionBoundary) drawObjectMotionBlur();
+            if (shaftsHere && wr64ShaftReady != nullptr && i > wr64ShaftLast) drawShafts();
             const InstanceDrawCall &drawCall = instanceDrawCallVector[i];
             const uint32_t owner = i < wr64RTDrawViews.size() ? wr64RTDrawViews[i] : 0;
             auto *rt = &wr64RTViews[owner ? owner - 1 : 0];
@@ -1357,6 +1381,8 @@ namespace RT64 {
                 break;
             }
         }
+
+        if (shaftsHere && wr64ShaftReady != nullptr && !rasterScene.instanceIndices.empty() && rasterScene.instanceIndices.back() >= wr64ShaftLast) drawShafts();
 
         // Mark targets for resolve.
         if (fbStorage->colorTarget != nullptr) {
@@ -2473,7 +2499,57 @@ namespace RT64 {
                 fbParams.wr64GlossSea = { scene.sea[0], scene.sea[1], scene.sea[2], wr64Rain(glossCourse) > 0.0f ? 0.20f : 0.06f };
             }
         }
-        static_assert(sizeof(fbParams) == 272 && offsetof(interop::FramebufferParams, wr64CloudRight) == 32);
+        fbParams.wr64ShaftEye = { 0.0f, 0.0f, 0.0f, 0.0f };
+        const float shafts = glossCourse < Wr64CourseCount ? wr64ShaftSetting.get(glossCourse) : 0.0f;
+        if (shafts > 0.0f && !p.curWorkload->wr64RtTwoPlayerScope && wr64ShaftFramebuffer == UINT32_MAX && p.fbStorage->colorTarget != nullptr) {
+            const DrawData &draw = p.curWorkload->drawData;
+            const uint32_t skyView = wr64FindSkyView();
+            if (skyView < draw.modViewTransforms.size() && skyView < draw.projTransforms.size() && skyView < draw.rspViewports.size()) {
+                wr64ShaftReady = wr64ShaftPipeline.get(p.worker->device, p.rasterShaderCache->getGPUShaderUber()->pipelineLayout.get(),
+                    p.fbStorage->colorTarget->multisampling, p.fbStorage->colorTarget->format);
+                wr64ShaftFramebuffer = framebufferCount;
+                wr64ShaftView = skyView;
+                wr64SetCamera(skyView);
+                const auto look = wr64ShaftLook(glossCourse);
+                // Depth is a / w + b along the camera's axis; two points tell.
+                const auto &port = draw.rspViewports[skyView];
+                const auto depthAt = [&](float z, float &w) {
+                    const hlslpp::float4 clip = hlslpp::mul(hlslpp::float4(0.0f, 0.0f, z, 1.0f), draw.projTransforms[skyView]);
+                    w = float(clip.w);
+                    return float(clip.z) / w * float(port.scale.z) + float(port.translate.z);
+                };
+                float nearW = 0.0f, farW = 0.0f;
+                const float nearDepth = depthAt(-100.0f, nearW), farDepth = depthAt(-1000.0f, farW);
+                const float a = (nearDepth - farDepth) / (1.0f / nearW - 1.0f / farW), b = farDepth - a / farW;
+                if (!std::isfinite(a) || !std::isfinite(b)) wr64ShaftReady = nullptr;
+                const hlslpp::float3 eye = hlslpp::inverse(draw.modViewTransforms[skyView])[3].xyz;
+                fbParams.wr64ShaftEye = hlslpp::float4(eye, shafts * look.strength);
+                fbParams.wr64ShaftDepth = { a, b, p.wr64RasterReflectionPlaneValid ? p.wr64RasterReflectionPlaneY : 0.0f,
+                    float(double(wr64LensClock() % 3600000u) / 1000.0) };
+                // The game paints its sun beside the way its light comes from, and
+                // shifts it with the camera. The shafts start at the painted one.
+                hlslpp::float3 sun = wr64TowardSun(skyView);
+                std::array<float, 16> view{}, projection{};
+                hlslpp::store(view.data(), draw.modViewTransforms[skyView]);
+                hlslpp::store(projection.data(), draw.projTransforms[skyView]);
+                const auto &sky = p.curWorkload->wr64RtCelestial;
+                const auto painted = wr64RTCelestialProject(sky, view, projection, { float(eye.x), float(eye.y), float(eye.z) });
+                for (uint32_t i = 0; i < painted.count; ++i) {
+                    const auto &body = painted.records[i];
+                    if (body.texture != 0) continue;
+                    const auto way = [](const auto &v) { return hlslpp::float3(float(v.x), float(v.y), float(v.z)); };
+                    const hlslpp::float3 right = way(fbParams.wr64CloudRight), up = way(fbParams.wr64CloudUp), forward = way(fbParams.wr64CloudForward);
+                    const hlslpp::float3 seen = hlslpp::normalize(forward + right * (((body.rect[0] + body.rect[2]) * 0.5f - 212.0f) / 120.0f) +
+                        up * ((120.0f - (body.rect[1] + body.rect[3]) * 0.5f) / 120.0f));
+                    // Far out of the picture its place means nothing.
+                    const float share = std::clamp((float(hlslpp::dot(seen, hlslpp::normalize(forward))) - 0.30f) / 0.25f, 0.0f, 1.0f);
+                    sun = hlslpp::normalize(sun * (1.0f - share) + seen * share);
+                }
+                fbParams.wr64ShaftSun = hlslpp::float4(sun, look.count);
+                fbParams.wr64ShaftLight = { look.light[0], look.light[1], look.light[2], 0.0f };
+            }
+        }
+        static_assert(sizeof(fbParams) == 336 && offsetof(interop::FramebufferParams, wr64CloudRight) == 32);
         framebufferCount++;
 
         while (framebufferCount > framebufferVector.size()) {
@@ -4881,6 +4957,9 @@ namespace RT64 {
                         wr64MotionOrderRejected = true;
                 }
 
+                if (wr64ShaftFramebuffer == framebufferCount - 1 && proj.type == Projection::Type::Perspective && proj.transformsIndex == wr64ShaftView)
+                    wr64ShaftLast = instanceIndex;
+
                 const bool wr64RTSkyCall = wr64RTSkySignature(call.callDesc.triangleCount,
                     call.callDesc.colorCombiner.L, call.callDesc.colorCombiner.H,
                     call.callDesc.otherMode.L, call.callDesc.otherMode.H);
@@ -5968,11 +6047,12 @@ namespace RT64 {
                             if (shadowPipeline && allWaterPipelinesReady) {
                                 triangles.pipeline = shadowPipeline;
                                 ++rt->shoreSelected;
-                                // Solid scenery first leaves its depth. What stands behind
-                                // other scenery then costs no shading.
+                                // Scenery first leaves its depth, leaves and painted woods
+                                // too. What stands behind other scenery then costs no shading.
                                 if (rt->rasterShadows && om.zCmp() && om.zUpd() && om.zMode() == ZMODE_OPA && !interop::Blender::usesAlphaBlend(om) &&
-                                    !triangles.vertexTestZ && wr64RTClassifyMaterial(om.L) == Wr64RTMaterial::Opaque) {
-                                    if (const auto *depth = wr64RasterShadowPipelines.worldDepth(triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN))
+                                    !triangles.vertexTestZ && wr64RTClassifyMaterial(om.L) != Wr64RTMaterial::Rejected) {
+                                    const bool holes = wr64RTClassifyMaterial(om.L) == Wr64RTMaterial::Cutout;
+                                    if (const auto *depth = wr64RasterShadowPipelines.worldDepth(triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN, holes))
                                         rt->worldDepthDraws.push_back({ i, depth });
                                 }
                                 rt->aoOnlySelected += std::binary_search(rt->aoOnlyDraws.begin(), rt->aoOnlyDraws.end(), i);

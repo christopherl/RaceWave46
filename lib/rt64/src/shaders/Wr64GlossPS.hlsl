@@ -69,6 +69,12 @@ float4 PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0, float3 place
         keep = 1.0f - saturate(-change * 0.85f) * 0.75f;
         keep *= 1.0f - under;
         light = paint * saturate(change) * 0.75f;
+        // Skin lets some light in, which comes out red where the shade begins.
+        [branch] if (kind == WR64_RELIEF_IS_SKIN) {
+            const float toward = dot(lerp(flat, n, 0.4f), sun);
+            const float rim = pow(1.0f - saturate(dot(flat, eye)), 3.0f) * saturate(-dot(eye, sun));
+            light += paint * float3(0.14f, 0.045f, 0.025f) * (open * min(depth, 1.0f) * (smoothstep(-0.45f, 0.0f, toward) * smoothstep(0.55f, 0.05f, toward) + rim));
+        }
     }
 
     if (strength > 0.0f) {

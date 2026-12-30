@@ -165,6 +165,142 @@ namespace {
 Point operator-(Point a, Point b) { return a + b * -1.0f; }
 float dot(Point a, Point b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 Point between(Point a, Point b, float t) { return a + (b - a) * t; }
+}
+
+std::vector<Palm> palms_of(const std::vector<Ground>& triangles) {
+    struct Box { Point low, high; };
+    std::vector<Box> boxes;
+    const auto near = [](const Box& a, const Box& b) {
+        return std::hypot(a.low[0] + a.high[0] - b.low[0] - b.high[0], a.low[2] + a.high[2] - b.low[2] - b.high[2]) < 2 * 90.0f;
+    };
+    const auto join = [](Box& a, const Box& b) {
+        for (int i = 0; i < 3; ++i) { a.low[i] = std::min(a.low[i], b.low[i]); a.high[i] = std::max(a.high[i], b.high[i]); }
+    };
+    // The two halves of a picture share its box; the pictures of a palm its middle.
+    for (const Ground& t : triangles) {
+        Box box{t[0], t[0]};
+        join(box, {t[1], t[1]}); join(box, {t[2], t[2]});
+        boxes.push_back(box);
+    }
+    std::vector<Palm> palms;
+    while (!boxes.empty()) {
+        Box whole = boxes.back(), first = whole;
+        boxes.pop_back();
+        std::vector<Box> parts{whole};
+        for (size_t i = 0; i < boxes.size();) {
+            if (!near(first, boxes[i])) { ++i; continue; }
+            join(whole, boxes[i]);
+            parts.push_back(boxes[i]);
+            boxes[i] = boxes.back();
+            boxes.pop_back();
+        }
+        const float size = whole.high[1] - whole.low[1];
+        if (size < 120.0f || size > 900.0f) continue;
+        // Where the parts at its foot and at its top have their middle.
+        Point foot{}, crown{};
+        float feet = 0, crowns = 0;
+        for (const Box& part : parts) {
+            const Point middle = (part.low + part.high) * 0.5f;
+            if (part.low[1] < whole.low[1] + size * 0.25f) { foot = foot + middle; ++feet; }
+            if (part.high[1] > whole.high[1] - size * 0.25f) { crown = crown + middle; ++crowns; }
+        }
+        if (feet == 0 || crowns == 0) continue;
+        Palm palm{foot * (1 / feet), crown * (1 / crowns), size};
+        palm.foot[1] = whole.low[1];
+        palm.crown[1] = whole.low[1] + size * 0.77f;
+        palms.push_back(palm);
+    }
+    return palms;
+}
+
+void grow(const Palm& palm, std::vector<Quad>& out) {
+    // The place decides how it grows, so it is the same palm every time.
+    Dice dice{(uint32_t(int32_t(palm.foot[0])) * 73856093u) ^ (uint32_t(int32_t(palm.foot[2])) * 19349663u) ^ 0x9A1Fu};
+    if (dice.state == 0) dice.state = 1;
+    for (int i = 0; i < 4; ++i) dice.roll();
+    // Rows of the picture: the frond with its rib in the middle, then bark.
+    constexpr float Rib = 10.0f, FrondEdge = 9.4f, BarkTop = 22.0f, BarkBottom = 31.4f, Right = 63.4f;
+    const float size = palm.size * dice.between(0.93f, 1.09f), way = dice.between(0, 2 * Pi), lean = size * dice.between(0.07f, 0.17f);
+    const Point aside = {std::cos(way) * lean, 0, std::sin(way) * lean};
+    const Point foot = palm.foot + aside * -0.55f, top = palm.crown + aside * 0.45f + Point{0, size - palm.size, 0};
+    const auto bend = [&](float y) {
+        const float share = std::pow(std::clamp((y - foot[1]) / (top[1] - foot[1]), 0.0f, 1.0f), 1.5f);
+        return share * 0.85f * std::clamp(size / 480.0f, 0.45f, 1.0f);
+    };
+    const auto moved = [&](Vertex v, float bends, float flutter) { v.motion = RT64::wr64WindFlag(bends, flutter); return v; };
+
+    // The trunk leaves the ground at a slant and straightens up.
+    constexpr int Rings = 6, Sides = 7;
+    const float tone = dice.between(0.88f, 1.08f);
+    const auto stem = [&](float t) {
+        const float across = 1 - (1 - t) * (1 - t);
+        return Point{foot[0] + (top[0] - foot[0]) * across, foot[1] + (top[1] - foot[1]) * t, foot[2] + (top[2] - foot[2]) * across};
+    };
+    const auto ring = [&](int r, int s, float u) {
+        const float t = float(r) / Rings, angle = way + 2 * Pi * float(s % Sides) / Sides;
+        const float wide = size * (0.0185f + 0.009f * (1 - t) + 0.017f * std::pow(1 - t, 6.0f));
+        Point p = stem(t) + Point{std::cos(angle) * wide, 0, std::sin(angle) * wide};
+        if (r == 0) p[1] -= size * 0.06f; // Below the slope it stands on.
+        const float light = (0.78f + 0.24f * std::cos(angle - 0.8f)) * (t > 0.9f ? 0.62f : 1.0f);
+        return moved(vertex(p, u, s & 1 ? BarkBottom : BarkTop, {tone, tone * 0.95f, tone * 0.88f}, light), r == 0 ? 0 : bend(stem(t)[1]), 0);
+    };
+    for (int r = 0; r < Rings; ++r) for (int s = 0; s < Sides; ++s)
+        out.push_back({ring(r, s, 0.5f), ring(r, s + 1, 0.5f), ring(r + 1, s + 1, Right), ring(r + 1, s, Right)});
+
+    // Fronds all around: young ones stand up, old ones hang and turn yellow.
+    constexpr int Fronds = 17, Steps = 4;
+    const float full = bend(top[1]), turn = dice.between(0, 2 * Pi);
+    const float cool = dice.between(0.0f, 1.0f);
+    for (int f = 0; f < Fronds; ++f) {
+        const float age = (float(f) + 0.5f) / Fronds, around = turn + 2.3999632f * float(f) + dice.between(-0.25f, 0.25f);
+        const bool dry = f == Fronds - 1;
+        float rise = (72.0f - 88.0f * std::pow(age, 0.85f) + dice.between(-7.0f, 7.0f)) * Pi / 180;
+        const float drop = (dry ? 62.0f : 58.0f + 34.0f * age + dice.between(-8.0f, 8.0f)) * Pi / 180;
+        const float length = size * dice.between(0.34f, 0.40f) * (0.78f + 0.30f * std::sin(Pi * std::min(age * 1.15f, 1.0f)));
+        const float half = size * dice.between(0.062f, 0.074f), twist = dice.between(-0.22f, 0.22f);
+        if (dry) rise = -35.0f * Pi / 180;
+        const Point out0 = {std::cos(around), 0, std::sin(around)}, side = {-out0[2], 0, out0[0]};
+        const Point tint = dry ? Point{1.25f, 0.80f, 0.55f} : Point{0.80f + 0.32f * age - 0.10f * cool, 0.98f - 0.08f * age, 0.80f + 0.12f * cool};
+        struct Section { Vertex left, rib, right; };
+        std::array<Section, Steps + 1> sections;
+        Point p = top;
+        for (int s = 0; s <= Steps; ++s) {
+            const float t = float(s) / Steps, angle = rise - drop * std::pow(t, 1.15f);
+            const Point along = out0 * std::cos(angle) + Point{0, std::sin(angle), 0};
+            const Point up = out0 * -std::sin(angle) + Point{0, std::cos(angle), 0};
+            // Both halves hang from the rib like a roof, and more so toward the tip.
+            const float fold = 0.42f + 0.38f * t, wide = std::cos(fold) * half, low = std::sin(fold) * half;
+            const Point across = side * std::cos(twist * t) + up * std::sin(twist * t);
+            const float shade = (0.70f + 0.58f * std::min(1.0f, t * 1.6f)) * (1.08f - 0.24f * age);
+            const float sun = 0.12f * std::cos(around + Pi / 2 - 0.8f), u = 0.5f + (Right - 0.5f) * t, shiver = 0.55f * t * t;
+            sections[s] = {moved(vertex(p + across * wide + up * -low, u, Rib - FrondEdge, tint, shade * (0.90f + sun)), full, shiver),
+                moved(vertex(p, u, Rib, tint, shade * 1.08f), full, shiver),
+                moved(vertex(p + across * -wide + up * -low, u, Rib + FrondEdge, tint, shade * (0.90f - sun)), full, shiver)};
+            p = p + along * (length / Steps);
+        }
+        for (int s = 0; s < Steps; ++s) {
+            const Section &a = sections[s], &b = sections[s + 1];
+            out.push_back({a.left, b.left, b.rib, a.rib});
+            out.push_back({a.rib, b.rib, b.right, a.right});
+        }
+    }
+    // Coconuts below the crown.
+    const int nuts = 3 + int(dice.roll() * 3);
+    for (int n = 0; n < nuts; ++n) {
+        const float around = turn + 2 * Pi * (float(n) + dice.between(-0.2f, 0.2f)) / float(nuts), r = size * 0.017f;
+        const Point c = top + Point{std::cos(around) * size * 0.030f, -size * 0.022f, std::sin(around) * size * 0.030f};
+        const auto at = [&](float x, float y, float z, float light) {
+            return moved(vertex(c + Point{x * r, y * r, z * r}, 8 + x * 2, 26 + y * 2, {0.72f, 0.62f, 0.38f}, light), full, 0);
+        };
+        for (int s = 0; s < 4; ++s) {
+            const float a = Pi * 0.5f * float(s), b = a + Pi * 0.5f, m = a + Pi * 0.25f;
+            const Vertex left = at(std::cos(a), 0, std::sin(a), 0.75f), right = at(std::cos(b), 0, std::sin(b), 0.75f);
+            out.push_back({at(0, 1.15f, 0, 0.95f), left, at(std::cos(m) * 0.75f, -0.75f, std::sin(m) * 0.75f, 0.5f), right});
+        }
+    }
+}
+
+namespace {
 
 Vertex lit(Point p, std::array<float, 2> texel, Point normal) {
     Vertex v;

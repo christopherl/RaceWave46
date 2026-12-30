@@ -50,12 +50,14 @@ inline std::string course_water_option(const char* property, uint32_t course) {
 // Everything a course can set for itself.
 inline constexpr std::array CourseProperties = {"water_mood", "water_detail", "wave_roundness", "water_effects",
     "sky_reflection", "course_light", "shadow_strength", "rain", "lightning", "sky_detail",
-    "volume_clouds", "spray", "glow", "color_grade", "gloss", "relief", "wet_shore", "scenery_models", "wind"};
+    "volume_clouds", "spray", "glow", "color_grade", "gloss", "relief", "wet_shore", "scenery_models", "wind", "light_shafts", "ocean"};
 
 // The storm of Marine Fortress takes the place of a mood.
 inline bool course_has_option(const char* property, uint32_t course) {
     if (std::string(property) == "scenery_models") return scenery_detail::available(course);
     if (std::string(property) == "wind") return scenery_detail::sways(course) || scenery_detail::available(course);
+    // Dolphin Park and Marine Fortress have switches of their own.
+    if (std::string(property) == "ocean") return course != 0 && course != 3;
     return std::string(property) != "water_mood" || CourseWaters[course].mood;
 }
 

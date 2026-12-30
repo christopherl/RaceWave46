@@ -11,6 +11,7 @@ ByteAddressBuffer wr64Indices : register(t35, space0);
 #include "Wr64RasterShadow.hlsli"
 #include "Wr64Relief.hlsli"
 #include "Wr64Shoreline.hlsli"
+#include "Wr64Ground.hlsli"
 
 void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
@@ -124,6 +125,15 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         [branch] if (kind == WR64_RELIEF_IS_DULL || kind == WR64_RELIEF_IS_GROUND) {
             const float detail = lerp(1.0f, wr64CloseDetail(tileIndex, uv, ddxUV, ddyUV, receiverPosition, normal, ddxP, ddyP), min(wr64CourseShade.w, 1.5f));
             pixelColor.rgb = saturate(fogContribution + max(pixelColor.rgb - fogContribution, 0.0f) * detail);
+        }
+        [branch] if (kind == WR64_RELIEF_IS_GROUND) {
+            const float2 loose = wr64GroundKind(tileIndex, uv);
+            [branch] if (loose.x + loose.y > 0.0f) {
+                const float3 toEye = normalize(wr64Camera.xyz - worldPosition);
+                const float3 seen = dot(normal, toEye) < 0.0f ? -normal : normal;
+                const float light = wr64GroundLight(loose, wr64CourseShade.w, worldPosition, seen, toEye, 1.0f - 0.85f * saturate(shadowCoverage), ddxP, ddyP);
+                pixelColor.rgb = saturate(fogContribution + max(pixelColor.rgb - fogContribution, 0.0f) * light);
+            }
         }
         [branch] if (raised) {
             // Light what the paint only hints at: joints, grain, rivets and rust.

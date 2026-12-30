@@ -112,6 +112,33 @@ int main() {
     std::cout << "storm highest " << stormHighest << " jump " << stormJump << " foam " << white << '\n';
     require(stormHighest > highest * 0.9f && stormHighest < 125.0f && stormJump < 20.0f, "storm range");
     require(white > 0.05 && white < 0.35 && storm.publishable()->storm == 1.0f, "storm foam");
+    // Every other course has a sea of its own, all of them milder than the storm.
+    float lake = 0;
+    for (uint32_t course = 1; course < 9; ++course) {
+        if (course == 3) continue;
+        Wr64Ocean sea(Wr64Ocean::of(course));
+        sea.coast(island, 0.0f, 0.0f, 0.0f);
+        float most = 0, step = 0;
+        double caps = 0;
+        last.clear();
+        for (int i = 0; i < 500; ++i) {
+            const auto &h = sea.update(0.05f, 3000.0f, 3000.0f);
+            for (int cell = 0; cell < Wr64Ocean::Cells; ++cell) {
+                require(std::isfinite(h[cell]), "sound course");
+                most = std::max(most, std::fabs(h[cell]));
+                if (!last.empty()) step = std::max(step, std::fabs(h[cell] - last[cell]));
+                if (i >= 200) caps += sea.foam()[cell];
+            }
+            last = h;
+        }
+        caps /= 300.0 * Wr64Ocean::Cells;
+        std::cout << "course " << course << " highest " << most << " jump " << step << " foam " << caps << '\n';
+        require(most < stormHighest * 1.05f && step < 18.0f, "milder than the storm");
+        require(sea.publishable()->storm == 0.0f && caps < 0.12, "no storm look");
+        if (course == 4) { lake = most; require(caps == 0.0, "nothing breaks on the lake"); }
+        else require(most > 20.0f, "a sea worth riding");
+    }
+    require(lake > 2.0f && lake < 12.0f, "the lake stays calm");
     require(wr64OceanStorm() == 0.0f, "no storm unless published");
     wr64PublishOceanFoam(storm.publishable());
     require(wr64OceanStorm() == 1.0f, "a published storm darkens the course");

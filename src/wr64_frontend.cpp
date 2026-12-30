@@ -56,6 +56,7 @@
 #include "common/rt64_wr64_sky_detail_settings.h"
 #include "common/rt64_wr64_volume_cloud_clock.h"
 #include "common/rt64_wr64_spray.h"
+#include "common/rt64_wr64_shafts.h"
 #include "common/rt64_wr64_wind.h"
 #include "common/rt64_wr64_gloss.h"
 #include "common/rt64_wr64_relief.h"
@@ -85,6 +86,7 @@ std::vector<recomp::GameEntry> supported_games{};
 extern SDL_Window* window;
 extern std::atomic_bool wr64OceanSwellEnabled;
 extern std::atomic_bool wr64MarineStormEnabled;
+extern std::atomic<uint32_t> wr64OceanCourses;
 
 namespace wr64::frontend {
 namespace {
@@ -387,11 +389,14 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
             "Gives riders, craft and buoys of this course a wet shine that mirrors sky and sea, with beads of water. 100% is the recommended strength; 0% keeps the dry look. Not shown in two-player races. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
             200.0, 0.0, RT64::setWr64Gloss);
         percent("relief", "Surface Relief",
-            "Gives the stone, wood and metal of this course real depth: light picks out joints, grain, rivets and flakes of rust, and bare metal shines. Needs the Wave Race Scenery Textures mod and Raster Shadows. 100% is the recommended strength; 0% turns it off. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
+            "Gives the stone, wood and metal of this course real depth: light picks out joints, grain, rivets and flakes of rust, and bare metal shines. Sand and snow get ripples and drifts. Needs the Wave Race Scenery Textures mod and Raster Shadows. 100% is the recommended strength; 0% turns it off. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
             200.0, 0.0, RT64::setWr64Relief);
         percent("wet_shore", "Wet Shore",
             "Soaks sand, rock and walls of this course where the water reaches them, and lets thin waves with a line of foam run up and drain again. Needs Raster Shadows. 100% is the recommended strength; 0% keeps the hard edge. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
             200.0, 0.0, RT64::setWr64Shoreline);
+        percent("light_shafts", "Light Shafts",
+            "Lets the light of this course fall in shafts through gaps in the clouds and past scenery, most of all toward the sun. The air between them stays clear. Needs Shadows set to Rasterized. 100% is the recommended strength; 0% turns it off. Not shown in two-player races. Purely visual.\n\nRequires Direct3D 12. Applies immediately.",
+            200.0, 0.0, RT64::setWr64Shafts);
         const std::string sky = course_water_option("sky_detail", course);
         enhancementsConfig.add_enum_option(sky, "Sky Detail" + suffix,
             "Enhanced replaces the repeating cloud texture of this course with computed clouds that never repeat, and smooths the sky behind them. Colors and drift stay those of the course. Applies immediately.",
@@ -421,10 +426,26 @@ void registerCourseWater(recomp::config::Config& enhancementsConfig, double init
             percent("wind", "Wind",
                 "Lets the wind move the palms, trees, reeds and thatch of this course in slow gusts. Purely visual; waves and handling stay the same. 0% is the original look. Applies immediately.",
                 100.0, 0.0, [](uint32_t course, double value) { RT64::wr64WindSetting.set(course, float(value / 100.0)); });
+        if (course_has_option("ocean", course)) {
+            constexpr std::array<const char*, RT64::Wr64CourseCount> seas = {nullptr,
+                "a light breeze with low breakers on the beach", "long evening swell that rolls in from far out", nullptr,
+                "gentle ripples on a still lake", "short chop between the walls of the harbor", "night wind over the water of the city",
+                "the open ocean with high groups of waves and surf", "slow, heavy swell between the floes"};
+            const std::string ocean = course_water_option("ocean", course);
+            enhancementsConfig.add_bool_option(ocean, "New Waves" + suffix,
+                std::string("Replaces the waves of this course with a simulated sea: ") + seas[course] +
+                ". Unlike most water choices this is not only visual: jet skis, wakes and everything else afloat react to the new waves, so races and times change. Applies immediately.", false);
+            enhancementsConfig.add_option_change_callback(ocean,
+                [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
+                    recomp::config::OptionChangeContext) {
+                    if (std::get<bool>(value)) wr64OceanCourses.fetch_or(1U << course, std::memory_order_relaxed);
+                    else wr64OceanCourses.fetch_and(~(1U << course), std::memory_order_relaxed);
+                });
+        }
         if (!course_has_option("scenery_models", course)) continue;
         const std::string models = course_water_option("scenery_models", course);
         enhancementsConfig.add_bool_option(models, "Scenery Models" + suffix,
-            "Puts real models where the scenery is only painted on flat walls: the woods of Drake Lake, or the facades and quays of Sunset Bay. Purely visual; the course and its limits stay the same. Applies when the course loads.", false);
+            "Puts real models where the scenery is only painted on flat walls: the woods of Drake Lake, the facades and quays of Sunset Bay, or the palms of the beaches. Purely visual; the course and its limits stay the same. Applies when the course loads.", false);
         enhancementsConfig.add_option_change_callback(models,
             [course](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
                 recomp::config::OptionChangeContext) {

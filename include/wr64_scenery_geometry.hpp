@@ -23,6 +23,13 @@ struct Grove { std::vector<Quad> quads; Point low{}, high{}; };
 // wr64_tree_texture.hpp: a bunch of leaves and, beside it, bark.
 std::vector<Grove> plant(const std::vector<Edge>& walls, const std::vector<Ground>& ground);
 
+// A palm in place of the crossed pictures the game draws: a curved trunk and
+// single fronds. Its texture is wr64_palm_texture.hpp.
+struct Palm { Point foot{}, crown{}; float size = 0; };
+// Finds the palms in the triangles of their pictures, whole ones or in parts.
+std::vector<Palm> palms_of(const std::vector<Ground>& triangles);
+void grow(const Palm& palm, std::vector<Quad>& out);
+
 // One flat wall of a building or quay as the game draws it: from the lower left
 // around to the upper left, seen in no particular direction.
 struct WallCorner { Point position{}; std::array<float, 2> texel{}; };

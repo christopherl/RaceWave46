@@ -343,6 +343,8 @@ namespace RT64 {
             targetBlend.blendOp = RenderBlendOperation::ADD;
         }
 
+        if (c.depthOnly) targetBlend.renderTargetWriteMask = 0;
+
         // Emulating coverage wrap requires turning the alpha blending into an additive mode.
         if (c.cvgAdd) {
             targetBlend.blendEnabled = true;
