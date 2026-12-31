@@ -5,6 +5,7 @@
 #include "rt64_raster_shader_cache.h"
 
 #include "common/rt64_thread.h"
+#include "common/rt64_wr64_program_store.h"
 #include "common/rt64_wr64_stall_probe.h"
 
 #define ENABLE_OPTIMIZED_SHADER_GENERATION
@@ -46,7 +47,7 @@ namespace RT64 {
                 std::unique_lock<std::mutex> queueLock(shaderCache->descQueueMutex);
                 shaderCache->descQueueActiveCount--;
                 shaderCache->descQueueChanged.wait(queueLock, [this]() {
-                    return !threadRunning || !shaderCache->descQueue.empty();
+                    return !threadRunning || !shaderCache->descQueue.empty() || !shaderCache->descLater.empty();
                 });
 
                 shaderCache->descQueueActiveCount++;
@@ -54,6 +55,16 @@ namespace RT64 {
                     shaderDesc = shaderCache->descQueue.front();
                     shaderCache->descQueue.pop();
                     fromPriorityQueue = true;
+                }
+                else if (!shaderCache->descLater.empty()) {
+                    shaderDesc = shaderCache->descLater.front();
+                    shaderCache->descLater.pop();
+                    // Skipped if a draw has asked for it in the meantime.
+                    queueLock.unlock();
+                    const std::unique_lock<std::mutex> lock(shaderCache->submissionMutex);
+                    auto &state = shaderCache->shaderHashes[shaderDesc.hash()];
+                    fromPriorityQueue = state == Submission::Later;
+                    state = Submission::Now;
                 }
             }
             
@@ -125,12 +136,12 @@ namespace RT64 {
 
             // Verify if an entry with the same hash was already submitted before.
             const uint64_t shaderHash = desc.hash();
-            bool &found = shaderHashes[shaderHash];
-            if (found) {
+            Submission &state = shaderHashes[shaderHash];
+            if (state == Submission::Now) {
                 return;
             }
 
-            found = true;
+            state = Submission::Now;
         }
 
         // Push a new shader compilation to the queue.
@@ -142,9 +153,26 @@ namespace RT64 {
         descQueueChanged.notify_all();
     }
     
+    void RasterShaderCache::submitKnown() {
+        for (const auto &[variant, desc] : wr64ProgramStore.known<ShaderDescription>(Wr64ProgramStore::Kind::Raster)) {
+            // Either kind of color buffer keeps its own programs.
+            if (bool(desc.flags.usesHDR) != usesHDR) continue;
+            {
+                const std::unique_lock<std::mutex> lock(submissionMutex);
+                Submission &state = shaderHashes[desc.hash()];
+                if (state != Submission::None) continue;
+                state = Submission::Later;
+            }
+            const std::unique_lock<std::mutex> queueLock(descQueueMutex);
+            descLater.push(desc);
+        }
+        descQueueChanged.notify_all();
+    }
+
     void RasterShaderCache::waitForAll() {
         {
             std::unique_lock<std::mutex> queueLock(descQueueMutex);
+            descLater = std::queue<ShaderDescription>();
             descQueue = std::queue<ShaderDescription>();
         }
 

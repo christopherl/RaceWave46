@@ -32,10 +32,12 @@ namespace RT64 {
         OptimizerCacheSPIRV optimizerCacheSPIRV;
         std::mutex submissionMutex;
         std::queue<ShaderDescription> descQueue;
+        std::queue<ShaderDescription> descLater; // Known from earlier sessions, not needed yet.
         std::mutex descQueueMutex;
         int32_t descQueueActiveCount = 0;
         std::condition_variable descQueueChanged;
-        std::unordered_map<uint64_t, bool> shaderHashes;
+        enum class Submission : uint8_t { None, Later, Now };
+        std::unordered_map<uint64_t, Submission> shaderHashes;
         std::unordered_map<uint64_t, std::unique_ptr<RasterShader>> GPUShaders;
         std::mutex GPUShadersMutex;
         std::list<std::unique_ptr<CompilationThread>> compilationThreads;
@@ -50,6 +52,7 @@ namespace RT64 {
         ~RasterShaderCache();
         void setup(RenderDevice *device, RenderShaderFormat shaderFormat, const ShaderLibrary *shaderLibrary, const RenderMultisampling &multisampling);
         void submit(const ShaderDescription &desc);
+        void submitKnown(); // The materials of earlier sessions, behind all others.
         void waitForAll();
         void destroyAll();
         RasterShader *getGPUShader(const ShaderDescription &desc);

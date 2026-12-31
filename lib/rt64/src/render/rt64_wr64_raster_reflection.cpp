@@ -29,14 +29,14 @@
 
 namespace RT64 {
     class Wr64RasterReflectionPipelineCache {
-        static constexpr size_t MaxConfigurations = 64, GeneralKeys = 10, SpecialKeys = 32, KeysPerConfiguration = GeneralKeys + SpecialKeys;
+        static constexpr size_t MaxConfigurations = 64, GeneralKeys = 10, SpecialKeys = 128, KeysPerConfiguration = GeneralKeys + SpecialKeys;
         struct Configuration {
             size_t slot = 0;
             RenderDevice *device = nullptr;
             const RenderPipelineLayout *layout = nullptr;
             RenderMultisampling samples{};
             Wr64RasterReflectionSkyMode sky = Wr64RasterReflectionSkyMode::SkyOff;
-            bool hdr = false, rasterShadows = false, attempted = false;
+            bool hdr = false, rasterShadows = false, attempted = false, recalled = false;
             // Shader initialization runs only on this cache's single worker.
             Wr64SpecialSlots<SpecialKeys> special;
             std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, captureVS, capturePS;
@@ -101,7 +101,7 @@ namespace RT64 {
 #ifdef _WIN32
                         if (special) {
                             own = wr64SpecialPixelShader(c->device, Wr64SpecialKind::Water, Wr64RasterReflectionWaterSkyShadowLibraryBlobDXIL,
-                                sizeof(Wr64RasterReflectionWaterSkyShadowLibraryBlobDXIL), desc);
+                                sizeof(Wr64RasterReflectionWaterSkyShadowLibraryBlobDXIL), desc, variant);
                             if (!own) throw std::runtime_error("No program for this material.");
                         }
 #endif
@@ -187,9 +187,23 @@ namespace RT64 {
         const RenderPipeline *get(uint32_t key) {
             const auto *result = request(key); return result ? result->pipeline.get() : nullptr;
         }
+        // Only for the reflections and shadows that are rasterized throughout.
+        bool specials() const {
+            return selected_ && selected_->samples.sampleCount <= 1 && selected_->rasterShadows && selected_->sky == Wr64RasterReflectionSkyMode::RasterSky;
+        }
+        // Programs for the materials of earlier sessions, before they are met again.
+        void recall() {
+            if (!specials() || selected_->recalled) return;
+            selected_->recalled = true;
+            for (const auto &[variant, material] : wr64ProgramStore.known<ShaderDescription>(Wr64ProgramStore::Kind::Water)) {
+                if (variant >= 8) continue;
+                const uint32_t slot = selected_->special.find(material, variant);
+                if (slot != UINT32_MAX) request(variant, GeneralKeys + slot, &material);
+            }
+        }
         const RenderPipeline *special(uint32_t variant, const ShaderDescription &material) {
-            // Only for the reflections and shadows that are rasterized throughout.
-            if (!selected_ || selected_->samples.sampleCount > 1 || !selected_->rasterShadows || selected_->sky != Wr64RasterReflectionSkyMode::RasterSky) return nullptr;
+            if (!specials()) return nullptr;
+            recall();
             const uint32_t slot = selected_->special.find(material, variant);
             if (slot == UINT32_MAX) return nullptr;
             const auto *result = request(variant, GeneralKeys + slot, &material);
@@ -206,6 +220,7 @@ namespace RT64 {
                 pending |= state == decltype(builds_)::State::Empty || state == decltype(builds_)::State::Queued;
             }
             async_ = previous;
+            recall(); // Not waited for.
             return failed ? Wr64RTPrewarmStatus::Failed : pending ? Wr64RTPrewarmStatus::Pending : Wr64RTPrewarmStatus::Ready;
         }
         void waitForPending() { builds_.waitForPending(); }

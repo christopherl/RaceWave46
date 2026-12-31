@@ -35,7 +35,7 @@
 
 namespace RT64 {
     class Wr64RasterShadowPipelineCache {
-        static constexpr size_t MaxConfigurations = 32, GeneralKeys = 81, SpecialKeys = 128, KeysPerConfiguration = GeneralKeys + SpecialKeys;
+        static constexpr size_t MaxConfigurations = 32, GeneralKeys = 81, SpecialKeys = 512, KeysPerConfiguration = GeneralKeys + SpecialKeys;
         static constexpr uint32_t CaptureKey = 72, DepthKey = 73; // Depth: with and without culling, near clip and holes.
         struct Configuration {
             size_t slot = 0;
@@ -43,7 +43,7 @@ namespace RT64 {
             const RenderPipelineLayout *layout = nullptr;
             RenderMultisampling samples{};
             Wr64RasterShadowWaterMode mode = Wr64RasterShadowWaterMode::Native;
-            bool hdr = false, attempted = false;
+            bool hdr = false, attempted = false, recalled = false;
             Wr64SpecialSlots<SpecialKeys> special;
             std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, worldVS, worldPS, cutoutPS, captureVS, capturePS;
         };
@@ -114,8 +114,8 @@ namespace RT64 {
                         std::unique_ptr<RenderShader> own;
 #ifdef _WIN32
                         if (special) {
-                            own = variant >= DepthKey ? wr64SpecialPixelShader(c->device, Wr64SpecialKind::WorldDepth, Wr64WorldCutoutDepthLibraryBlobDXIL, sizeof(Wr64WorldCutoutDepthLibraryBlobDXIL), desc) :
-                                wr64SpecialPixelShader(c->device, Wr64SpecialKind::World, Wr64RasterShadowWorldLibraryBlobDXIL, sizeof(Wr64RasterShadowWorldLibraryBlobDXIL), desc);
+                            own = variant >= DepthKey ? wr64SpecialPixelShader(c->device, Wr64SpecialKind::WorldDepth, Wr64WorldCutoutDepthLibraryBlobDXIL, sizeof(Wr64WorldCutoutDepthLibraryBlobDXIL), desc, variant) :
+                                wr64SpecialPixelShader(c->device, Wr64SpecialKind::World, Wr64RasterShadowWorldLibraryBlobDXIL, sizeof(Wr64RasterShadowWorldLibraryBlobDXIL), desc, variant);
                             if (!own) throw std::runtime_error("No program for this material.");
                         }
 #endif
@@ -221,10 +221,22 @@ namespace RT64 {
         const RenderPipeline *special(uint32_t variant, const ShaderDescription &material) {
             // Resolved samples need another library; no one plays with them here.
             if (!selected_ || selected_->samples.sampleCount > 1) return nullptr;
+            recall();
             const uint32_t slot = selected_->special.find(material, variant);
             if (slot == UINT32_MAX) return nullptr;
             const auto *result = request(variant, GeneralKeys + slot, &material);
             return result ? result->pipeline.get() : nullptr;
+        }
+        // Programs for the materials of earlier sessions, before they are met again.
+        void recall() {
+            if (!selected_ || selected_->recalled || selected_->samples.sampleCount > 1) return;
+            selected_->recalled = true;
+            for (const auto kind : { Wr64ProgramStore::Kind::World, Wr64ProgramStore::Kind::WorldDepth })
+                for (const auto &[variant, material] : wr64ProgramStore.known<ShaderDescription>(kind)) {
+                    if (kind == Wr64ProgramStore::Kind::World ? variant < 8 || variant >= CaptureKey : variant < DepthKey || variant >= GeneralKeys) continue;
+                    const uint32_t slot = selected_->special.find(material, variant);
+                    if (slot != UINT32_MAX) request(variant, GeneralKeys + slot, &material);
+                }
         }
         const RenderPipeline *water(Wr64RasterShadowWaterMode mode, uint32_t key) {
             return selected_ && selected_->mode == mode && key < 8 ? get(key) : nullptr;
@@ -240,6 +252,7 @@ namespace RT64 {
                 pending |= state == decltype(builds_)::State::Empty || state == decltype(builds_)::State::Queued;
             }
             async_ = previous;
+            recall(); // Not waited for.
             return failed ? Wr64RTPrewarmStatus::Failed : pending ? Wr64RTPrewarmStatus::Pending : Wr64RTPrewarmStatus::Ready;
         }
         void waitForPending() { builds_.waitForPending(); }

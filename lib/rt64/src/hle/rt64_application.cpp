@@ -4,6 +4,7 @@
 
 #include "../../../../include/wr64_diagnostic_policy.h"
 
+#include "common/rt64_wr64_program_store.h"
 #include "rt64_application.h"
 #include "rhi/rt64_render_hooks.h"
 
@@ -352,10 +353,15 @@ namespace RT64 {
         // Create the shader caches.
         // Estimate the amount of shader compiler threads by trying to use about half of the system's available threads.
         // We need the ubershader pipelines done as soon as possible, so we use a different thread count that demands more of the system.
-        const uint32_t rasterShaderThreads = std::max(threadsAvailable / 2U, 1U);
+        // More than a few of them take the processor away from a race that has just begun; the
+        // materials of earlier sessions are ready by then anyway.
+        const uint32_t rasterShaderThreads = std::clamp(threadsAvailable / 4U, 1U, 3U);
         const uint32_t ubershaderThreads = uint32_t(std::max(int(threadsAvailable) - 2, 1));
         rasterShaderCache = std::make_unique<RasterShaderCache>(rasterShaderThreads, ubershaderThreads);
+        if (!appConfig.dataPath.empty() && renderInterface->getCapabilities().shaderFormat == RenderShaderFormat::DXIL)
+            wr64ProgramStore.open(appConfig.dataPath / "shader-programs.bin");
         rasterShaderCache->setup(device.get(), renderInterface->getCapabilities().shaderFormat, shaderLibrary.get(), multisampling);
+        rasterShaderCache->submitKnown();
 
 #   if RT_ENABLED
         if (device->getCapabilities().raytracing) {
@@ -546,6 +552,7 @@ namespace RT64 {
 
         // Set up shader cache again with new ubershaders.
         rasterShaderCache->setup(device.get(), renderInterface->getCapabilities().shaderFormat, shaderLibrary.get(), multisampling);
+        rasterShaderCache->submitKnown();
 
         // Destroy the render target managers for both the state and the queues and configure them with the new multisampling.
         // This also implies the destruction of the contents of the framebuffer managers too.

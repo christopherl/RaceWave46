@@ -5,6 +5,7 @@
 #include "rt64_raster_shader.h"
 
 #include "xxHash/xxh3.h"
+#include "common/rt64_wr64_program_store.h"
 
 #include "shaders/RenderParams.hlsli.rw.h"
 #include "shaders/RasterPSDynamic.hlsl.spirv.h"
@@ -180,6 +181,18 @@ namespace RT64 {
 #       if defined(_WIN32)
             RasterShaderText shaderText = generateShaderText(desc, useMSAA);
 
+            // Compiled in an earlier session from the very same source.
+            static const uint64_t libraries[2] = {
+                XXH3_64bits_withSeed(RasterPSLibraryBlobDXIL, sizeof(RasterPSLibraryBlobDXIL), RasterShaderUber::RasterVSLibraryHash),
+                XXH3_64bits_withSeed(RasterPSLibraryMSBlobDXIL, sizeof(RasterPSLibraryMSBlobDXIL), RasterShaderUber::RasterVSLibraryHash) };
+            const uint64_t source = XXH3_64bits_withSeed(shaderText.pixelShader.data(), shaderText.pixelShader.size(),
+                XXH3_64bits_withSeed(shaderText.vertexShader.data(), shaderText.vertexShader.size(), libraries[useMSAA]));
+            Wr64ProgramStore::Programs stored;
+            if (wr64ProgramStore.find(Wr64ProgramStore::Kind::Raster, 0, desc, source, stored)) {
+                vertexShader = device->createShader(stored[0].data(), stored[0].size(), "VSMain", shaderFormat);
+                pixelShader = device->createShader(stored[1].data(), stored[1].size(), "PSMain", shaderFormat);
+            }
+            else {
             // Compile both shaders from text with the constants hard-coded in.
             static const wchar_t *blobVSLibraryNames[] = { L"RasterVSEntry", L"RasterVSLibrary" };
             static const wchar_t *blobPSLibraryNames[] = { L"RasterPSEntry", L"RasterPSLibrary" };
@@ -206,6 +219,12 @@ namespace RT64 {
             vertexShader = device->createShader(blobVS->GetBufferPointer(), blobVS->GetBufferSize(), "VSMain", shaderFormat);
             pixelShader = device->createShader(blobPS->GetBufferPointer(), blobPS->GetBufferSize(), "PSMain", shaderFormat);
 
+            const auto bytes = [](IDxcBlob *blob) {
+                const auto *p = static_cast<const uint8_t *>(blob->GetBufferPointer());
+                return Wr64ProgramStore::Bytes(p, p + blob->GetBufferSize());
+            };
+            wr64ProgramStore.add(Wr64ProgramStore::Kind::Raster, 0, desc, source, { bytes(blobVS), bytes(blobPS) });
+
             // Blobs can be discarded once the shaders are created.
             blobVSLibraries[0]->Release();
             blobVSLibraries[1]->Release();
@@ -213,6 +232,7 @@ namespace RT64 {
             blobPSLibraries[1]->Release();
             blobPS->Release();
             blobVS->Release();
+            }
 #       else
             assert(false && "This platform does not support runtime shader compilation.");
 #       endif

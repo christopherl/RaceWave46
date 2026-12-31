@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(program_store_test CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(program_store_test program_store_test.cpp)
+target_include_directories(program_store_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/rt64/src)
+enable_testing()
+add_test(NAME program_store COMMAND program_store_test)
