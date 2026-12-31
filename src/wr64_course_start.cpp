@@ -22,6 +22,8 @@ constexpr uint32_t Pads = 0x801542F0, Screen = 0x800DAB24, Selection = 0x800DA9D
 constexpr uint32_t TitlePage = 0x802C6EE0, TitleRows = 0x802C6F0C; // While the title is loaded.
 constexpr uint32_t CourseOpen = 0x802C7558, DifficultyOpen = 0x802C757C; // While Course Select is loaded.
 
+constexpr uint32_t TwilightCity = 6;
+
 // A press every `period` reads of the controllers, about 20 a second.
 uint16_t press(int age, int first, int period, uint16_t button) {
     return age >= first && (age - first) % period < 3 ? button : 0;
@@ -82,7 +84,10 @@ extern "C" void wr64_course_start_pads(uint8_t *ram) {
         if (course < 9 && age >= 12) {
             // Open for this visit only; the saved progress is not touched.
             write<int32_t>(ram, CourseOpen + course * 4, 1);
-            if (read<int32_t>(ram, DifficultyOpen + course * 16) == 0) write<int32_t>(ram, DifficultyOpen + course * 16, 1);
+            // Twilight City has no buoys and no start below Hard, the second one.
+            const uint32_t easiest = DifficultyOpen + course * 16 + (course == TwilightCity ? 4 : 0);
+            if (read<int32_t>(ram, easiest) == 0) write<int32_t>(ram, easiest, 1);
+            if (course == TwilightCity) write<int32_t>(ram, DifficultyOpen + course * 16, 0);
             write<int32_t>(ram, Selection, row);
         }
         buttons = press(age, 24, 20, A);

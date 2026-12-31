@@ -38,8 +38,10 @@ static void floorMesh() {
 }
 
 static void ride();
+static void laps(uint32_t course);
 
-int main(int count, char **) {
+int main(int count, char **arguments) {
+    if (count > 2) { laps(uint32_t(std::atoi(arguments[2]))); std::cout << "PASS\n"; return 0; }
     if (count > 1) { ride(); std::cout << "PASS\n"; return 0; }
     floorMesh();
     Wr64Ocean ocean;
@@ -135,7 +137,7 @@ int main(int count, char **) {
         double caps = 0;
         last.clear();
         for (int i = 0; i < 500; ++i) {
-            const auto &h = sea.update(0.05f, 3000.0f, 3000.0f);
+            const auto &h = sea.update(0.05f, 3000.0f + float(i) * 40.0f, 3000.0f); // High waves come to those who ride.
             for (int cell = 0; cell < Wr64Ocean::Cells; ++cell) {
                 require(std::isfinite(h[cell]), "sound course");
                 most = std::max(most, std::fabs(h[cell]));
@@ -158,6 +160,39 @@ int main(int count, char **) {
     wr64PublishOceanFoam({});
     require(wr64OceanStorm() == 0.0f, "and ends with it");
     std::cout << "PASS\n";
+}
+
+// Every lap has its high waves, bends, beaches and all.
+static void laps(uint32_t course) {
+    for (int early : { 0, 13, 37 }) {
+        Wr64Ocean sea(Wr64Ocean::of(course));
+        sea.coast(island, 0.0f, 0.0f, 0.0f);
+        // Around the island, now closer and now further out.
+        std::vector<std::array<float, 2>> marks;
+        for (int i = 0; i < 24; ++i) {
+            const float turn = float(i) / 24.0f * 6.2831853f, reach = 4300.0f + 1500.0f * std::sin(3.0f * turn);
+            marks.push_back({ reach * std::cos(turn), reach * std::sin(turn) });
+        }
+        sea.route(marks);
+        for (int i = 0; i < early; ++i) sea.update(0.05f, marks[0][0], marks[0][1]);
+        const float pace = 1000.0f;
+        size_t next = 1;
+        float x = marks[0][0], z = marks[0][1];
+        int before = 0;
+        for (int lap = 0, fewest = 99, most = 0; lap < 2;) {
+            const float dx = marks[next][0] - x, dz = marks[next][1] - z, left = std::hypot(dx, dz);
+            x += dx / left * pace * 0.05f; z += dz / left * pace * 0.05f;
+            sea.update(0.05f, x, z);
+            if (left > pace * 0.05f) continue;
+            next = (next + 1) % marks.size();
+            if (next != 1) continue;
+            const int met = sea.rollersMet() - before;
+            before += met; fewest = std::min(fewest, met); most = std::max(most, met);
+            if (++lap == 2) std::cout << "laps " << course << " high waves " << fewest << " to " << most << '\n';
+            require(met >= 4, "at least four high waves a lap");
+            require(met <= 14, "and calm water between them");
+        }
+    }
 }
 
 static void ride() {

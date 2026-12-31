@@ -28,6 +28,8 @@ LIBRARY_EXPORT void Wr64Surface(float4 position, float2 uv, float4 smoothColor, 
     if (!RasterPS(rp, position, uv, smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) discard;
     if (wr64ShadowMapLight.w != 1) return;
+    // Lanterns, see wr64_scenery_detail.cpp: no shadow falls on a lamp.
+    if ((rp.ccL & 0xFFFFFF) == 0xEFFFFF) return;
 
     // Apply visibility to the surface contribution, not atmospheric fog.
     // These are the native standard-fog and unforced opaque pass-through

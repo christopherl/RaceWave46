@@ -528,7 +528,106 @@ void raise(const Wall& wall, const Relief& relief, float pictureHeight, std::vec
     });
 }
 
-void moor(const Wall& wall, std::vector<Quad>& out) {
+namespace {
+Vertex shining(Point p, Point color) {
+    Vertex v;
+    for (int i = 0; i < 3; ++i) { v.position[i] = whole(p[i]); v.color[i] = uint8_t(std::clamp(color[i], 0.0f, 255.0f)); }
+    return v;
+}
+// The same light in the same window every time.
+float chance(Point p, uint32_t salt) {
+    uint32_t h = uint32_t(int32_t(std::lround(p[0] / 4))) * 73856093u ^ uint32_t(int32_t(std::lround(p[1] / 4))) * 83492791u ^ uint32_t(int32_t(std::lround(p[2] / 4))) * 19349663u ^ salt * 0x9E3779B1u;
+    h ^= h >> 15; h *= 0x85EBCA77u; h ^= h >> 13; h *= 0xC2B2AE3Du; h ^= h >> 16;
+    return float(h & 0xFFFF) / 65536.0f;
+}
+// A post with a lamp in a cage of wood, on top of a pile.
+void lantern(Point foot, bool turned, std::vector<Quad>& out, std::vector<Quad>& glow) {
+    constexpr float Post = 3.0f, Tall = 34.0f, Half = 7.0f, High = 17.0f, Roof = 10.0f;
+    constexpr float way[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+    const Point cage = foot + Point{0, Tall, 0}, roof = cage + Point{0, High, 0};
+    for (int i = 0; i < 4; ++i) {
+        const Point n = {way[i][0], 0, way[i][1]}, side = {-way[i][1], 0, way[i][0]};
+        const auto at = [&](Point from, float out, float across, float up) { return from + n * out + side * across + Point{0, up, 0}; };
+        const std::array<std::array<float, 2>, 4> wood = {{{50, 20}, {54, 20}, {54, 2}, {50, 2}}};
+        face(out, {at(foot, Post, -Post, 0), at(foot, Post, Post, 0), at(cage, Post, Post, 0), at(cage, Post, -Post, 0)}, wood, n, turned);
+        face(out, {at(roof, Roof, -Roof, 0), at(roof, Roof, Roof, 0), at(roof, 1, 1, 8), at(roof, 1, -1, 8)}, wood, unit(n + Point{0, 1.2f, 0}), turned);
+        const std::array<Point, 4> pane = {at(cage, Half * 0.8f, -Half * 0.8f, 0), at(cage, Half * 0.8f, Half * 0.8f, 0), at(cage, Half, Half, High), at(cage, Half, -Half, High)};
+        const bool front = dot(cross(pane[1] - pane[0], pane[2] - pane[0]), n) > 0.0f;
+        Quad quad;
+        for (int k = 0; k < 4; ++k) {
+            const int p = front != turned ? k : 3 - k;
+            quad[k] = shining(pane[p], p < 2 ? Point{255, 168, 74} : Point{255, 226, 150});
+        }
+        glow.push_back(quad);
+    }
+}
+}
+
+void illuminate(const Wall& wall, const Window& window, float pictureHeight, std::vector<Quad>& glow) {
+    constexpr float PictureWidth = 32.0f, Ahead = 5.0f, Bar = 0.9f;
+    const auto& c = wall.corners;
+    const float left = c[0].texel[0], right = c[1].texel[0], bottom = c[0].texel[1], top = c[3].texel[1];
+    if (std::fabs(right - left) < 1.0f || std::fabs(top - bottom) < 1.0f) return;
+    // Texels run straight along each edge, also where a tower gets narrower.
+    const auto at = [&](float u, float v) {
+        const float t = (v - bottom) / (top - bottom), low = (u - left) / (right - left), high = (u - c[3].texel[0]) / (c[2].texel[0] - c[3].texel[0]);
+        return between(between(c[0].position, c[1].position, low), between(c[3].position, c[2].position, high), t) + wall.outward * Ahead;
+    };
+    if (std::fabs(c[2].texel[0] - c[3].texel[0]) < 1.0f) return;
+    const float u0 = std::min(left, right), u1 = std::max(left, right), v0 = std::min(bottom, top), v1 = std::max(bottom, top);
+    for (float v = std::floor(v0 / pictureHeight) * pictureHeight; v < v1; v += pictureHeight) for (float u = std::floor(u0 / PictureWidth) * PictureWidth; u < u1; u += PictureWidth) {
+        const float a = u + window.across[0], b = u + window.across[1], up0 = v + window.up[0], up1 = v + window.up[1];
+        if (a < u0 - 0.1f || b > u1 + 0.1f || up0 < v0 - 0.1f || up1 > v1 + 0.1f) continue;
+        const Point middle = at((a + b) * 0.5f, (up0 + up1) * 0.5f);
+        if (chance(middle, 1) >= window.lit) continue;
+        const float bright = 0.84f + 0.16f * chance(middle, 2), warm = chance(middle, 3), curtain = chance(middle, 4);
+        const Point high = Point{255, 216 - 30 * warm, 138 - 58 * warm} * bright, low = Point{250, 158 - 34 * warm, 66 - 30 * warm} * bright;
+        const float width = (b - a) / float(window.panes);
+        for (int i = 0; i < window.panes; ++i) {
+            // Some have a curtain drawn at one side.
+            const float shade = (curtain < 0.25f && i == 0) || (curtain > 0.75f && i == window.panes - 1) ? 0.62f : 1.0f;
+            const float x0 = a + width * float(i) + Bar * 0.5f, x1 = a + width * float(i + 1) - Bar * 0.5f;
+            const std::array<Point, 4> p = {at(x0, up1), at(x1, up1), at(x1, up0), at(x0, up0)};
+            const bool front = dot(cross(p[1] - p[0], p[2] - p[0]), wall.outward) > 0.0f;
+            Quad quad;
+            for (int k = 0; k < 4; ++k) {
+                const int from = front != wall.turned ? k : 3 - k;
+                quad[k] = shining(p[from], (from < 2 ? low : high) * shade);
+            }
+            glow.push_back(quad);
+        }
+    }
+}
+
+void hem(const Wall& wall, Point tint, std::vector<Quad>& out) {
+    const auto& c = wall.corners;
+    const Point from = c[3].position, to = c[2].position, back = unit({-wall.outward[0], 0, -wall.outward[2]});
+    const float length = std::hypot(to[0] - from[0], to[2] - from[2]);
+    Dice dice{(uint32_t(int32_t(from[0])) * 73856093u) ^ (uint32_t(int32_t(from[2])) * 19349663u) ^ 0xB45u};
+    if (dice.state == 0) dice.state = 1;
+    for (int i = 0; i < 4; ++i) dice.roll();
+    Grove grove;
+    // In thickets with bare stretches between them.
+    for (float way = dice.between(20, 90); way < length - 20.0f;) {
+        for (int left = 1 + int(dice.roll() * 4); left > 0 && way < length - 20.0f; --left) {
+            const float size = dice.between(34.0f, 66.0f);
+            const Point p = between(from, to, way / length) + back * dice.between(8.0f, 26.0f) + Point{0, -size * 0.14f, 0};
+            bush(grove, p, size, dice, tint);
+            way += size * dice.between(0.65f, 1.05f);
+        }
+        way += dice.between(60.0f, 230.0f);
+    }
+    // And some that found a hold further down.
+    const Point low0 = c[0].position, low1 = c[1].position;
+    for (float way = dice.between(30, 200); way < length - 30.0f; way += dice.between(90.0f, 260.0f)) {
+        const float size = dice.between(24.0f, 44.0f);
+        const Point p = between(between(low0, low1, way / length), between(from, to, way / length), dice.between(0.55f, 0.85f)) + back * (size * 0.3f) + Point{0, -size * 0.3f, 0};
+        bush(grove, p, size, dice, tint * 0.8f);
+    }
+    out.insert(out.end(), grove.quads.begin(), grove.quads.end());
+}
+
+void moor(const Wall& wall, std::vector<Quad>& out, std::vector<Quad>& glow) {
     constexpr float Apart = 210.0f, Radius = 9.0f, Above = 30.0f, Ahead = 5.0f;
     constexpr int Sides = 6, Links = 4;
     const auto& c = wall.corners;
@@ -553,6 +652,7 @@ void moor(const Wall& wall, std::vector<Quad>& out) {
         for (int half = 0; half < 2; ++half)
             face(out, {head + ring(half * 3) * Radius, head + ring(half * 3 + 1) * Radius, head + ring(half * 3 + 2) * Radius, head + ring(half * 3 + 3) * Radius},
                 {{{49, 2}, {54, 2}, {59, 2}, {62, 2}}}, {0, 1, 0}, wall.turned);
+        if (i % 2 == 0) lantern(head, wall.turned, out, glow);
         const Point along = unit(next - top), side = unit(cross(along, {0, 1, 0}));
         const auto rope = [&](int k) {
             const float t = float(k) / Links;

@@ -34,6 +34,7 @@ namespace RT64 {
             float pause = 8.0f, pauseSpread = 16.0f; // Seconds between groups.
             float coastShare = 0.12f, coastReach = 950.0f; // Swell left at the shore.
             bool rollers = false;       // Single waves ahead of the player instead of groups.
+            float rollerShore = 420.0f; // How far from the shore they reach their full height.
             float rollerWide = 420.0f;  // Half the length of their crest: there is a way around.
             float storm = 0.0f;         // Dark water and torn foam for the renderer.
         };
@@ -57,7 +58,7 @@ namespace RT64 {
             w.sea.choppiness = 0.45; w.sea.focus = 3.0;
             w.surfHeight = 24.0f; w.surfReach = 800.0f;
             w.rollers = true; w.groupHeight = high; w.groupSpread = highSpread; w.rollerWide = wide;
-            w.pause = 2.0f; w.pauseSpread = 2.6f;
+            w.pause = 1.0f; w.pauseSpread = 1.6f;
             return w;
         }
         // The sea of each course, by the game's own numbers.
@@ -67,7 +68,7 @@ namespace RT64 {
             case 0: return gentle(5.0, 1900.0, 460.0, 56.0f, 18.0f, 330.0f); // Dolphin Park.
             case 1: // Sunny Beach: a light breeze, low breakers.
                 w = gentle(3.6, 1700.0, 440.0, 44.0f, 14.0f, 310.0f);
-                w.surfHeight = 18.0f; w.pause = 2.4f; w.pauseSpread = 3.0f;
+                w.surfHeight = 18.0f;
                 return w;
             case 2: return gentle(4.8, 2300.0, 520.0, 56.0f, 19.0f, 350.0f); // Sunset Bay: long evening swell.
             case 3: return stormy();
@@ -85,7 +86,7 @@ namespace RT64 {
                 return w;
             case 7: // Southern Island: the open ocean rolls onto the reef.
                 w = gentle(6.5, 2200.0, 520.0, 58.0f, 16.0f, 360.0f);
-                w.surfHeight = 28.0f; w.pause = 1.8f; w.pauseSpread = 2.4f;
+                w.surfHeight = 28.0f;
                 return w;
             case 8: // Glacier Coast: slow, heavy, round swell between the floes.
                 w = gentle(4.4, 2300.0, 560.0, 52.0f, 17.0f, 340.0f);
@@ -120,12 +121,20 @@ namespace RT64 {
         Group group_;
         double nextGroup_ = 7.0;
 
-        struct Roller { bool active = false; double start = 0.0; float x = 0, z = 0, dx = 0, dz = 0, height = 0, wave = 0, wide = 0, speed = 0; };
-        static constexpr float RollerLife = 10.0f, RollerRise = 2.0f, RollerMeets = 3.6f;
-        std::array<Roller, 6> rollers_{};
+        struct Roller { bool active = false, met = false; double start = 0.0; float x = 0, z = 0, dx = 0, dz = 0, height = 0, wave = 0, wide = 0, speed = 0; };
+        static constexpr float RollerLife = 10.0f, RollerRise = 2.0f, RollerMeets = 2.8f, RollerDue = 5.5f;
+        std::array<Roller, 7> rollers_{};
         std::vector<Point> makers_;    // Where the game raises high waves of its own.
         Point player_{}, course_{};    // Where the player is and how fast, units per second.
         bool known_ = false;
+        float bend_ = 0.0f;            // How fast that turns, radians per second.
+        struct Spot { Point at, ahead; };
+        static constexpr float RouteStep = 50.0f;
+        std::vector<Spot> route_;      // The way around the course, a point every step.
+        std::vector<Point> corners_;   // What it was made from.
+        int met_ = 0;                  // High waves the player came by.
+        double lastMet_ = 0.0;
+        std::vector<float> room_;      // Share of a high wave's height a cell allows.
         std::mt19937 random_{ 64 };
 
         float uniform() { return (float(random_() >> 8) + 0.5f) / 16777216.0f; }
@@ -218,19 +227,80 @@ namespace RT64 {
         void followPlayer(float seconds, float x, float z) {
             const bool sound = std::isfinite(x) && std::isfinite(z);
             const float vx = (x - player_[0]) / seconds, vz = (z - player_[1]) / seconds;
-            if (!sound || !known_ || !(vx * vx + vz * vz < 2500.0f * 2500.0f)) course_ = {};
-            else { course_[0] += (vx - course_[0]) * 0.12f; course_[1] += (vz - course_[1]) * 0.12f; }
+            if (!sound || !known_ || !(vx * vx + vz * vz < 2500.0f * 2500.0f)) { course_ = {}; bend_ = 0.0f; }
+            else {
+                const Point before = course_;
+                course_[0] += (vx - course_[0]) * 0.12f; course_[1] += (vz - course_[1]) * 0.12f;
+                const float square = course_[0] * course_[0] + course_[1] * course_[1];
+                const float turned = square > 90000.0f ? (before[0] * course_[1] - before[1] * course_[0]) / square / seconds : 0.0f;
+                bend_ += (std::clamp(turned, -1.2f, 1.2f) - bend_) * 0.12f;
+            }
             known_ = sound;
             if (sound) player_ = { x, z };
+        }
+        // The place on the route next to the player, or nothing.
+        size_t onRoute() const {
+            size_t best = SIZE_MAX;
+            float nearest = 800.0f;
+            const float pace = std::hypot(course_[0], course_[1]);
+            for (size_t i = 0; i < route_.size(); ++i) {
+                const float away = std::hypot(route_[i].at[0] - player_[0], route_[i].at[1] - player_[1]);
+                if (away >= nearest || route_[i].ahead[0] * course_[0] + route_[i].ahead[1] * course_[1] < 0.4f * pace) continue;
+                nearest = away; best = i;
+            }
+            return best;
+        }
+        // Where the player will be: along the route of the course, else on
+        // through the present bend, which will not go on forever.
+        Spot expect(float later, size_t place) const {
+            const float pace = std::hypot(course_[0], course_[1]);
+            if (place != SIZE_MAX) {
+                const Spot &from = route_[place], &to = route_[(place + size_t(later * pace / RouteStep)) % route_.size()];
+                // Riders come back to the route bit by bit.
+                const float keep = std::exp(-later * 0.5f);
+                return { { to.at[0] + (player_[0] - from.at[0]) * keep, to.at[1] + (player_[1] - from.at[1]) * keep }, to.ahead };
+            }
+            Spot spot{ player_, pace > 60.0f ? Point{ course_[0] / pace, course_[1] / pace } : Point{ wind_[0], wind_[1] } };
+            float turning = bend_;
+            for (float t = 0.0f; t < later; t += 0.1f) {
+                const float c = std::cos(turning * 0.1f), s = std::sin(turning * 0.1f);
+                spot.ahead = { spot.ahead[0] * c - spot.ahead[1] * s, spot.ahead[0] * s + spot.ahead[1] * c };
+                spot.at[0] += spot.ahead[0] * pace * 0.1f; spot.at[1] += spot.ahead[1] * pace * 0.1f;
+                turning *= 0.94f;
+            }
+            return spot;
+        }
+        // How long a lap is, against one of 36 seconds: each gets its share of waves.
+        float lap() const {
+            const float pace = std::hypot(course_[0], course_[1]);
+            if (route_.empty() || pace < 300.0f) return 0.8f;
+            return std::clamp(float(route_.size()) * RouteStep / pace / 36.0f, 0.45f, 1.3f);
+        }
+        // Whether a wave will still be high where the player comes by.
+        bool comesBy(const Roller &r, size_t place) const {
+            for (float later = 0.0f; later < 4.6f; later += 0.2f) {
+                const float age = float(seconds_ - r.start) + later;
+                if (age < RollerRise * 0.8f || age > RollerLife - 1.5f) continue;
+                const Spot spot = expect(later, place);
+                const float dx = spot.at[0] - r.x - r.dx * r.speed * age, dz = spot.at[1] - r.z - r.dz * r.speed * age;
+                if (std::fabs(dx * r.dx + dz * r.dz) < 260.0f && std::fabs(dz * r.dx - dx * r.dz) < r.wide + 150.0f) return true;
+            }
+            return false;
         }
         // A wave that will lie across the player's way in a few seconds: early
         // enough to be seen, and short enough to go around or to take at an end.
         void launchRoller() {
             const auto free = std::find_if(rollers_.begin(), rollers_.end(), [](const Roller &r) { return !r.active; });
             if (!known_ || seconds_ < nextGroup_ || free == rollers_.end()) return;
-            nextGroup_ = seconds_ + 0.5;
+            nextGroup_ = seconds_ + 0.25;
             const float pace = std::hypot(course_[0], course_[1]);
-            for (int attempt = 0; attempt < 6; ++attempt) {
+            if (pace < 200.0f) return;
+            const size_t place = onRoute();
+            // One at a time: the next one is due when the player is past it, or
+            // has turned away from it. A second one if the last is long ago.
+            const auto coming = std::count_if(rollers_.begin(), rollers_.end(), [&](const Roller &r) { return r.active && !r.met && comesBy(r, place); });
+            if (coming > (seconds_ - lastMet_ > RollerDue * lap() ? 1 : 0)) return;
+            for (int attempt = 0; attempt < 12; ++attempt) {
                 Roller r;
                 r.wide = weather_.rollerWide * (0.85f + 0.35f * uniform());
                 r.wave = (700.0f + 0.9f * weather_.rollerWide) * (0.9f + 0.2f * uniform());
@@ -239,23 +309,23 @@ namespace RT64 {
                 const float turn = std::atan2(wind_[1], wind_[0]) + (uniform() - 0.5f) * 0.8f;
                 r.dx = std::cos(turn); r.dz = std::sin(turn);
                 // Beside the way as often as on it.
-                const float aside = (uniform() * 2.0f - 1.0f) * 1.2f * r.wide, meets = RollerMeets * (0.85f + 0.4f * uniform());
-                const Point ahead = pace > 60.0f ? Point{ course_[0] / pace, course_[1] / pace } : Point{ r.dx, r.dz };
-                const float reach = std::max(pace * meets, 1500.0f);
-                const float tx = player_[0] + ahead[0] * reach - ahead[1] * aside, tz = player_[1] + ahead[1] * reach + ahead[0] * aside;
+                const float side = uniform() * 2.0f - 1.0f,
+                    // Where the way is known, more of them lie beside it.
+                    aside = (place == SIZE_MAX ? 0.95f * side : std::copysign(0.35f + 0.85f * std::fabs(side), side)) * r.wide, meets = RollerMeets * (0.85f + 0.4f * uniform());
+                const Spot spot = expect(meets, place);
+                const float tx = spot.at[0] - spot.ahead[1] * aside, tz = spot.at[1] + spot.ahead[0] * aside;
                 const int row = int(std::lround(tz / 55.42562584f)), column = int(std::lround(tx / 64.0f + float(row) * 0.5f));
-                if (open_[Wr64OceanSwell::cell(column, row)] < 0.75f) continue; // Too close to the shore.
+                if (room_[Wr64OceanSwell::cell(column, row)] < 0.85f) continue; // Too close to the shore.
                 const auto close = [&](float x, float z, float reach) { return std::hypot(x - tx, z - tz) < reach; };
-                if (std::any_of(makers_.begin(), makers_.end(), [&](const Point &m) { return close(m[0], m[1], 1500.0f); })) continue;
+                if (std::any_of(makers_.begin(), makers_.end(), [&](const Point &m) { return close(m[0], m[1], 1200.0f); })) continue;
                 // Never two on top of each other.
                 if (std::any_of(rollers_.begin(), rollers_.end(), [&](const Roller &o) {
                     const float then = float(seconds_ - o.start) + meets;
-                    return o.active && then < RollerLife && close(o.x + o.dx * o.speed * then, o.z + o.dz * o.speed * then, 1300.0f);
+                    return o.active && then < RollerLife && close(o.x + o.dx * o.speed * then, o.z + o.dz * o.speed * then, 1000.0f);
                 })) continue;
                 r.x = tx - r.dx * r.speed * meets; r.z = tz - r.dz * r.speed * meets;
                 r.start = seconds_; r.active = true;
                 *free = r;
-                nextGroup_ = seconds_ + weather_.pause + weather_.pauseSpread * uniform();
                 return;
             }
         }
@@ -268,6 +338,13 @@ namespace RT64 {
                 const float grown = smooth(0.0f, RollerRise, age) * smooth(RollerLife, RollerLife - 3.5f, age);
                 const float gx = r.x + r.dx * r.speed * age, gz = r.z + r.dz * r.speed * age;
                 const float k = 6.2831853f / r.wave, narrow = 0.42f * r.wave;
+                if (!r.met && known_ && grown > 0.7f) {
+                    const float dx = player_[0] - gx, dz = player_[1] - gz;
+                    if (std::fabs(dx * r.dx + dz * r.dz) < 200.0f && std::fabs(dz * r.dx - dx * r.dz) < r.wide + 150.0f) {
+                        r.met = true; ++met_; lastMet_ = seconds_;
+                        nextGroup_ = seconds_ + 1.6f * lap() * (weather_.pause + weather_.pauseSpread * uniform());
+                    }
+                }
                 const float far = std::max(1.35f * r.wide, 2.6f * narrow) * 1.2f;
                 const int row0 = int(std::lround(gz / 55.42562584f)), rows = int(far / 55.0f) + 1, span = int(far / 64.0f) + 1;
                 for (int row = row0 - rows; row <= row0 + rows; ++row) {
@@ -280,7 +357,7 @@ namespace RT64 {
                         const float side = b / r.wide, end = side * side * side * side;
                         if (end > 4.0f || std::fabs(a) > 2.6f * narrow) continue;
                         const size_t cell = Wr64OceanSwell::cell(column, row);
-                        const float crest = std::exp(-a * a / (narrow * narrow)) * std::cos(k * a), size = grown * std::exp(-end) * open_[cell];
+                        const float crest = std::exp(-a * a / (narrow * narrow)) * std::cos(k * a), size = grown * std::exp(-end) * room_[cell];
                         height_[cell] += r.height * size * crest;
                         // White along the top, so it shows from afar.
                         const float white = smooth(0.80f, 0.97f, crest) * smooth(0.25f, 0.7f, size) * (0.8f + 0.2f * scatter(int32_t(cell)));
@@ -333,10 +410,12 @@ namespace RT64 {
         void restart() {
             std::fill(foam_.begin(), foam_.end(), 0.0f);
             open_.assign(Cells, 1.0f);
+            room_.assign(Cells, 1.0f);
             drift_.assign(Cells, { wind_[0] * weather_.drift, wind_[1] * weather_.drift });
             surf_.clear();
             seconds_ = 0.0; group_ = {}; nextGroup_ = 7.0; random_.seed(64);
-            rollers_ = {}; known_ = false; course_ = {};
+            rollers_ = {}; known_ = false; course_ = {}; bend_ = 0.0f;
+            route_.clear(); corners_.clear(); met_ = 0; lastMet_ = 0.0;
         }
 
         // ground(x, z): height of the course there, minus infinity if unknown
@@ -399,6 +478,7 @@ namespace RT64 {
             surf_.clear();
             open_.assign(Cells, 1.0f);
             drift_.assign(Cells, { wind_[0] * weather_.drift, wind_[1] * weather_.drift });
+            room_.assign(Cells, 1.0f);
             if (shore.empty()) return;
             // Each cell tells its neighbors which piece of shore it is closest to.
             for (size_t next = 0; next < waiting_.size(); ++next) {
@@ -415,6 +495,7 @@ namespace RT64 {
                 if (distance > SurfReach) continue;
                 const float share = weather_.coastShare;
                 open_[cell] = land ? share * smooth(-250.0f, 0.0f, distance) : share + (1.0f - share) * smooth(0.0f, weather_.coastReach, distance);
+                room_[cell] = smooth(60.0f, weather_.rollerShore, distance);
                 if (distance < -250.0f) { drift_[cell] = {}; continue; }
                 if (!weather_.surf) continue;
                 SurfCell s;
@@ -448,10 +529,44 @@ namespace RT64 {
 
         // Places the high waves keep away from, because the game has its own there.
         void keepClear(std::vector<std::array<float, 2>> places) { makers_ = std::move(places); }
+        // The buoys and marks of the course in order; the last leads to the first.
+        void route(const std::vector<std::array<float, 2>> &corners) {
+            const auto near = [](const Point &a, const Point &b) { return std::hypot(a[0] - b[0], a[1] - b[1]) < 100.0f; };
+            if (corners.size() == corners_.size() && std::equal(corners.begin(), corners.end(), corners_.begin(), near)) return;
+            corners_ = corners;
+            route_.clear();
+            if (corners.size() < 3) return;
+            for (size_t i = 0; i < corners.size(); ++i) {
+                const Point &a = corners[i], &b = corners[(i + 1) % corners.size()];
+                const int steps = std::min(int(std::hypot(b[0] - a[0], b[1] - a[1]) / RouteStep), 400);
+                for (int k = 0; k < steps; ++k) {
+                    const float t = float(k) / float(steps);
+                    route_.push_back({ { a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t }, {} });
+                }
+            }
+            const size_t count = route_.size();
+            if (count < 40) { route_.clear(); return; }
+            // Nobody turns on the spot.
+            for (int pass = 0; pass < 24; ++pass) {
+                Point last = route_[count - 1].at;
+                const Point first = route_[0].at;
+                for (size_t i = 0; i < count; ++i) {
+                    const Point own = route_[i].at, next = i + 1 < count ? route_[i + 1].at : first;
+                    route_[i].at = { (last[0] + 2.0f * own[0] + next[0]) * 0.25f, (last[1] + 2.0f * own[1] + next[1]) * 0.25f };
+                    last = own;
+                }
+            }
+            for (size_t i = 0; i < count; ++i) {
+                const Point &a = route_[(i + count - 2) % count].at, &b = route_[(i + 2) % count].at;
+                const float length = std::max(std::hypot(b[0] - a[0], b[1] - a[1]), 1.0f);
+                route_[i].ahead = { (b[0] - a[0]) / length, (b[1] - a[1]) / length };
+            }
+        }
         const std::vector<float> &foam() const { return foam_; }
         std::array<float, 2> wind() const { return wind_; }
         size_t surfCells() const { return surf_.size(); }
         bool groupActive() const { return group_.active; }
+        int rollersMet() const { return met_; }
         int rollersActive() const { return int(std::count_if(rollers_.begin(), rollers_.end(), [](const Roller &r) { return r.active; })); }
         std::shared_ptr<const Wr64OceanFoam> publishable() const {
             auto out = std::make_shared<Wr64OceanFoam>();

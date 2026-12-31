@@ -60,6 +60,19 @@ struct Relief {
 // Raises these parts as solid models which keep their place in the picture.
 // Colors hold normals, as the game lights its buildings.
 void raise(const Wall& wall, const Relief& relief, float pictureHeight, std::vector<Quad>& out);
-// Wooden piles along a quay with rope between them.
-void moor(const Wall& wall, std::vector<Quad>& out);
+// Wooden piles along a quay with rope between them. Every other one carries a
+// lantern; its panes go to glow and shine by themselves, their colors are light.
+void moor(const Wall& wall, std::vector<Quad>& out, std::vector<Quad>& glow);
+
+// Where a painted wall has a window, in texels of the picture.
+struct Window {
+    uint32_t texture;
+    std::array<float, 2> across, up;
+    int panes;
+    float lit; // Share of the windows with somebody at home.
+};
+// Lamplight behind some of the windows; the colors are light.
+void illuminate(const Wall& wall, const Window& window, float pictureHeight, std::vector<Quad>& glow);
+// Bushes along the top of a bare bank. Same texture as the trees.
+void hem(const Wall& wall, Point tint, std::vector<Quad>& out);
 }

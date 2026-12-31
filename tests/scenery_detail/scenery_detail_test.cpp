@@ -98,9 +98,26 @@ void reliefs() {
         const float ax = q[1].position[0] - q[0].position[0], ay = q[1].position[1] - q[0].position[1], bx = q[2].position[0] - q[0].position[0], by = q[2].position[1] - q[0].position[1];
         require((ax * by - ay * bx > 0) != w.turned, "fronts are not culled");
     }
-    std::vector<Quad> piles;
-    moor(w, piles);
-    require(!piles.empty(), "a quay gets piles");
+    std::vector<Quad> piles, glow, panes, green;
+    moor(w, piles, glow);
+    require(!piles.empty() && !glow.empty() && glow.size() % 4 == 0, "a quay gets piles and lanterns");
+    // Two pictures of one window each across, two up: all of them, none, or some.
+    illuminate(w, {0, {8, 24}, {8, 24}, 2, 1.0f}, 32, panes);
+    require(panes.size() == 8, "every window has its panes");
+    for (const Quad& quad : panes) for (const Vertex& v : quad) {
+        const float u = std::fmod(v.position[0] / 4.0f, 32.0f), t = std::fmod((256 - v.position[1]) / 4.0f, 32.0f);
+        require(u > 7 && u < 25 && t > 7 && t < 25 && v.position[2] == 5, "light stays in the window");
+        require(v.color[0] > v.color[1] && v.color[1] > v.color[2], "lamplight is warm");
+    }
+    const auto& pane = panes[0];
+    const float px = pane[1].position[0] - pane[0].position[0], py = pane[1].position[1] - pane[0].position[1], qx = pane[2].position[0] - pane[0].position[0], qy = pane[2].position[1] - pane[0].position[1];
+    require((px * qy - py * qx > 0) != w.turned, "windows are not culled");
+    panes.clear();
+    illuminate(w, {0, {8, 24}, {8, 24}, 2, 0.0f}, 32, panes);
+    require(panes.empty(), "nobody at home, no light");
+    hem(wall(900, 100), {1, 1, 1}, green);
+    require(green.size() > 14, "a bank gets bushes");
+    for (const Quad& quad : green) for (const Vertex& v : quad) require(v.position[1] > 40 && v.position[1] < 200, "they grow at its top");
     const std::array<WallCorner, 4> floor = {WallCorner{{0, 0, 0}, {0, 0}}, WallCorner{{99, 0, 0}, {32, 0}}, WallCorner{{99, 0, 99}, {32, 32}}, WallCorner{{0, 0, 99}, {0, 32}}};
     Wall none;
     require(!wall_of(floor, {0, 1, 0}, none), "a floor is no wall");

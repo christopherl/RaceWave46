@@ -83,6 +83,25 @@ void findCoast(const uint8_t *rdram) {
     ocean.sea->coast([&](float x, float z) { return floor.height(x, z); }, float(int32_t(now[0])),
         float(int32_t(now[1])) + float(now[2]) * 0.5f, float(int32_t(now[3])) + float(now[4]) * 0.5f);
 }
+// The game keeps its buoys and the unseen marks its rivals steer by in one
+// table, each naming the next.
+std::vector<std::array<float, 2>> findRoute(const uint8_t *rdram) {
+    constexpr uint32_t Marks = 0x801AEE20, MarkBytes = 0x104, NextMark = 0xAC;
+    std::vector<std::array<float, 2>> corners;
+    const int32_t count = word(rdram, 0x801BB120);
+    if (count < 3 || count > 64) return corners;
+    int32_t at = 0;
+    for (int32_t guard = 0; guard < count; ++guard) {
+        const uint32_t mark = Marks + uint32_t(at) * MarkBytes;
+        const float x = real(rdram, mark), z = real(rdram, mark + 8);
+        if (!(std::fabs(x) < 30000.0f && std::fabs(z) < 30000.0f)) return {};
+        corners.push_back({ x, z });
+        at = word(rdram, mark + NextMark);
+        if (at == 0) return corners;
+        if (at < 0 || at >= count) return {};
+    }
+    return {};
+}
 int16_t less(int32_t value, int32_t amount) { return int16_t(std::clamp(value - amount, -32768, 32767)); }
 }
 
@@ -121,6 +140,7 @@ extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     if (view == 0) {
         ocean.level = std::clamp(ocean.level + (on ? 1.0f : -1.0f) / RampSteps, 0.0f, 1.0f);
         findCoast(rdram);
+        ocean.sea->route(findRoute(rdram));
         const auto &sea = ocean.sea->update(StepSeconds, real(rdram, 0x80192690 + 0x90), real(rdram, 0x80192690 + 0x98));
         if (ocean.level > 0.0f) RT64::wr64PublishOceanFoam(ocean.sea->publishable());
         else RT64::wr64PublishOceanFoam({});

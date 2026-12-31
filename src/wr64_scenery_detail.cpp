@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 // The models are computed from the user's own ROM data each time a course
@@ -52,6 +53,7 @@ constexpr std::array Reliefs = {
     Relief{0x0E000000, {5.0f, 9.0f}, {0, 0}, 1.4f}, // Steel wall: ribs
     Relief{QuayTexture, {0, 0}, {-0.5f, 7.5f}, 2.6f}, // Quay: courses of stone that reach farther
 };
+constexpr uint32_t BankTexture = 0x0E006C00; // Earth with grass on top.
 // Calls triangle(texture, corners) for each one of a list in the bank.
 template<class F> bool walk(uint8_t* rdram, uint32_t bank, uint32_t bankBytes, uint32_t offset, F&& triangle, uint32_t* state = nullptr, uint32_t depth = 0) {
     std::array<Corner, 51> cache{};
@@ -257,11 +259,11 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
     struct Insert { size_t after; std::vector<Command> loads; std::vector<Quad> quads; };
     struct List { std::vector<Command> commands; std::vector<Insert> inserts; };
     std::vector<List> lists;
-    std::vector<std::vector<Quad>> moorings;
+    std::vector<std::vector<Quad>> moorings, lights;
     size_t bytes = 8192 + TreeTexels.size() * 2;
     for (uint32_t offset : offsets) {
         List list;
-        std::vector<Quad> raised, moored;
+        std::vector<Quad> raised, moored, glow;
         std::array<Loaded, 51> cache{};
         std::vector<Command> loads;
         uint32_t texture = 0;
@@ -293,7 +295,7 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
                     }
                     if (wall_of(corners, outward, wall)) {
                         for (const Relief& relief : Reliefs) if (relief.texture == texture) raise(wall, relief, height, raised);
-                        if (texture == QuayTexture) moor(wall, moored);
+                        if (texture == QuayTexture) moor(wall, moored, glow);
                     }
                     pair = false;
                 } else pair = true;
@@ -327,11 +329,12 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
         }
         bytes += (list.commands.size() + 2) * 8;
         lists.push_back(std::move(list));
-        if (!moored.empty()) { bytes += modelBytes(moored.size()) + 8; moorings.push_back(std::move(moored)); }
+        for (auto [quads, all] : {std::pair{&moored, &moorings}, std::pair{&glow, &lights}})
+            if (!quads->empty()) { bytes += modelBytes(quads->size()) + 8; all->push_back(std::move(*quads)); }
     }
     uint32_t cursor = room(rdram, bytes);
     if (!cursor) return;
-    std::vector<uint32_t> entries, piles;
+    std::vector<uint32_t> entries, piles, lamps;
     for (const List& list : lists) {
         std::vector<uint32_t> models;
         for (const Insert& insert : list.inserts) models.push_back(model(rdram, cursor, insert.quads));
@@ -348,6 +351,7 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
         put(rdram, cursor, {0xB8000000u, 0});
     }
     for (const auto& quads : moorings) piles.push_back(model(rdram, cursor, quads));
+    for (const auto& quads : lights) lamps.push_back(model(rdram, cursor, quads));
     const uint32_t picture = writePicture(rdram, cursor), root = cursor;
     for (uint32_t entry : entries) put(rdram, cursor, {0x06000000u, entry});
     if (!piles.empty()) {
@@ -355,6 +359,15 @@ void sunsetBay(uint8_t* rdram, uint32_t bank) {
         usePicture(rdram, cursor, picture);
         for (uint32_t pile : piles) put(rdram, cursor, {0x06000000u, pile});
     }
+    put(rdram, cursor, {0xE7000000u, 0});
+    put(rdram, cursor, {0xB6000000u, 0x00020000u}); // The rest brings its own light.
+    if (!lamps.empty()) {
+        put(rdram, cursor, {0xE7000000u, 0});
+        put(rdram, cursor, {0xFCEFFFFFu, 0xFFFE793Cu}); // Nothing but the color of the corners; so written, it is a lamp to the shader.
+        for (uint32_t lamp : lamps) put(rdram, cursor, {0x06000000u, lamp});
+    }
+    put(rdram, cursor, {0xE7000000u, 0});
+    put(rdram, cursor, {0xB7000000u, 0x00020000u});
     put(rdram, cursor, {0xB8000000u, 0});
     lead(rdram, bank + Root, root);
     arena.cursor = cursor;
@@ -388,12 +401,37 @@ void clearPalms(uint8_t* rdram, uint32_t bank, uint32_t course, uint32_t offset,
     }
 }
 
+// Sunset Bay's banks of earth, two triangles each.
+std::vector<Grove> banks(uint8_t* rdram, const std::vector<std::array<Corner, 3>>& triangles) {
+    std::vector<Grove> all;
+    for (size_t i = 0; i + 1 < triangles.size(); ++i) {
+        const auto &a = triangles[i], &b = triangles[i + 1];
+        if (a[0].vertex != b[0].vertex || a[2].vertex != b[1].vertex) continue;
+        std::array<WallCorner, 4> corners;
+        Point outward{};
+        const std::array<Corner, 4> around = {a[0], a[1], a[2], b[2]};
+        for (uint32_t k = 0; k < 4; ++k) {
+            const uint32_t texel = word(rdram, around[k].vertex + 8), normal = word(rdram, around[k].vertex + 12);
+            corners[k] = {{around[k].x, around[k].y, around[k].z}, {float(int16_t(texel >> 16)) / 32.0f, float(int16_t(texel)) / 32.0f}};
+            for (uint32_t axis = 0; axis < 3; ++axis) outward[axis] += float(int8_t(normal >> (24 - axis * 8)));
+        }
+        Wall wall;
+        if (!wall_of(corners, outward, wall)) continue;
+        Grove grove;
+        hem(wall, {1.95f, 1.80f, 0.85f}, grove.quads);
+        if (!grove.quads.empty()) all.push_back(std::move(grove));
+        ++i;
+    }
+    return all;
+}
+
 // Real palms in the place of the painted ones.
 void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
     const uint32_t bytes = word(rdram, SceneryBytes + course * 4);
     if (bytes < 8 || bytes > 0x40000u) return;
     std::vector<Ground> triangles, ground;
     std::vector<uint32_t> roots;
+    std::vector<std::array<Corner, 3>> earth;
     uint32_t home = 0; // The list with the crowns; the last such call in it.
     size_t after = 0;
     for (uint32_t table : SceneryRoots) {
@@ -405,6 +443,7 @@ void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
         if (start + 8 <= bytes && word(rdram, bank + start) == 0x00525464u) continue;
         if (!walk(rdram, bank, bytes, start, [&](uint32_t texture, const std::array<Corner, 3>& t) {
             const PalmPicture* picture = palmPicture(course, texture);
+            if (course == 2 && texture == BankTexture) earth.push_back(t);
             if (!picture) { ground.push_back({Point{t[0].x, t[0].y, t[0].z}, Point{t[1].x, t[1].y, t[1].z}, Point{t[2].x, t[2].y, t[2].z}}); return; }
             any = true;
             if (picture->crown) home = start;
@@ -438,6 +477,7 @@ void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
     }
     if (models.empty()) return;
     std::vector<Grove> bushes = wild(rdram, course, bank);
+    for (Grove& grove : banks(rdram, earth)) bushes.push_back(std::move(grove));
     for (const Palm& palm : found) {
         Grove grove;
         surround(palm.foot, ground, course < 2 ? Point{1.0f, 1.45f, 0.75f} : Point{0.95f, 1.15f, 0.80f}, grove.quads);
