@@ -1,3 +1,4 @@
+#include "wr64_scenery_detail.hpp"
 #include "wr64_sunny_actors.h"
 #include "wr64_sunny_detail.hpp"
 
@@ -20,7 +21,18 @@ bool resident(uint32_t address, uint32_t size) {
 }
 
 extern "C" uint32_t wr64_sunny_actor_shadows(uint8_t* rdram, recomp_context* ctx) {
-    if (!ctx || !wr64_sunny_detail_active(rdram)) return 0;
+    if (!rdram || !ctx) return 0;
+    // This pass directly follows the water, the place for mist above it.
+    if (const uint32_t mist = wr64::scenery_detail::overWater.load(std::memory_order_relaxed)) {
+        const uint32_t at = uint32_t(ctx->r4), pool = word(rdram, 0x801518B8);
+        if ((pool == firstPool || pool == firstPool + poolBytes) && (at & 7) == 0 && at >= pool && at - pool <= displayListBytes - reservedTail - 32) {
+            // The list lies beyond the memory the game knows: gEXEnable, gEXSetRDRAMExtended(true), the list, and off again.
+            const uint32_t commands[8] = {0x00525464, 0x10000064, 0x6400002C, 1, 0x06000000, mist, 0x6400002C, 0};
+            for (int i = 0; i < 8; ++i) MEM_W(i * 4, S32(at)) = S32(commands[i]);
+            ctx->r4 = S32(at + 32);
+        }
+    }
+    if (!wr64_sunny_detail_active(rdram)) return 0;
     // The original 1P pass also skips Drake Lake (800695E8), independently
     // of its two-player exclusion. Preserve that course's native treatment.
     if (word(rdram, 0x800D8170) == 4) return 0;

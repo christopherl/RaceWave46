@@ -665,4 +665,469 @@ void moor(const Wall& wall, std::vector<Quad>& out, std::vector<Quad>& glow) {
         }
     }
 }
+
+namespace {
+// Parts of the harbor's texture, first and last texel across.
+constexpr std::array<float, 2> Ribs = {0.5f, 23.5f}, Doors = {24.5f, 39.5f}, Plate = {40.5f, 47.5f}, Stone = {48.5f, 63.0f};
+constexpr float High = 0.5f, Low = 31.5f;
+
+float daylight(Point n) { return 0.74f + 0.20f * n[1] + 0.10f * n[0] + 0.07f * n[2]; }
+void painted(std::vector<Quad>& out, const std::array<Point, 4>& p, const std::array<std::array<float, 2>, 4>& texel, Point normal, Point tint, float light = 1.0f) {
+    Quad quad;
+    const bool front = dot(cross(p[1] - p[0], p[2] - p[0]), normal) > 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        const int k = front ? i : 3 - i;
+        quad[i] = vertex(p[k], texel[k][0], texel[k][1], tint, daylight(normal) * light);
+    }
+    out.push_back(quad);
+}
+// A box around a middle; half its length, height and width along its axes.
+struct Axes { Point along{1, 0, 0}, up{0, 1, 0}, aside{0, 0, 1}; };
+Axes turned_by(float yaw) { return {{std::cos(yaw), 0, std::sin(yaw)}, {0, 1, 0}, {-std::sin(yaw), 0, std::cos(yaw)}}; }
+void box(std::vector<Quad>& out, Point middle, const Axes& axes, Point half, std::array<float, 2> sides, std::array<float, 2> ends, Point tint, bool top = true, bool bottom = false) {
+    const Point l = axes.along * half[0], u = axes.up * half[1], a = axes.aside * half[2];
+    const auto side = [&](Point out_, Point across, std::array<float, 2> s) {
+        painted(out, {middle + out_ - across - u, middle + out_ + across - u, middle + out_ + across + u, middle + out_ - across + u},
+            {{{s[0], Low}, {s[1], Low}, {s[1], High}, {s[0], High}}}, unit(out_), tint);
+    };
+    side(a, l, sides); side(a * -1.0f, l, sides); side(l, a, ends); side(l * -1.0f, a, ends);
+    if (top) painted(out, {middle + u - l - a, middle + u + l - a, middle + u + l + a, middle + u - l + a}, {{{sides[0], Low}, {sides[1], Low}, {sides[1], High}, {sides[0], High}}}, axes.up, tint);
+    if (bottom) painted(out, {middle - u - l - a, middle - u + l - a, middle - u + l + a, middle - u - l + a}, {{{Plate[0], Low}, {Plate[1], Low}, {Plate[1], High}, {Plate[0], High}}}, axes.up * -1.0f, tint);
+}
+void beam(std::vector<Quad>& out, Point from, Point to, float thick, Point tint) {
+    Axes axes; axes.up = unit(to - from);
+    axes.along = std::fabs(axes.up[1]) > 0.98f ? Point{1, 0, 0} : unit(cross(axes.up, {0, 1, 0}));
+    axes.aside = unit(cross(axes.along, axes.up));
+    const Point way = to - from;
+    box(out, between(from, to, 0.5f), axes, {thick, std::sqrt(dot(way, way)) * 0.5f, thick}, Plate, Plate, tint);
+}
+void enclose(Grove& grove) {
+    grove.low = {1e9f, 1e9f, 1e9f}; grove.high = {-1e9f, -1e9f, -1e9f};
+    for (const Quad& quad : grove.quads) for (const Vertex& v : quad) for (int i = 0; i < 3; ++i) {
+        grove.low[i] = std::min(grove.low[i], float(v.position[i])); grove.high[i] = std::max(grove.high[i], float(v.position[i]));
+    }
+}
+Dice dice_at(Point p, uint32_t salt) {
+    Dice dice{(uint32_t(int32_t(p[0])) * 73856093u) ^ (uint32_t(int32_t(p[2])) * 19349663u) ^ salt};
+    if (dice.state == 0) dice.state = 1;
+    for (int i = 0; i < 4; ++i) dice.roll();
+    return dice;
+}
+
+// As long as twelve meters beside the riders.
+constexpr Point Container = {250.0f, 53.0f, 50.0f};
+constexpr std::array<Point, 9> Liveries = {Point{0.62f, 0.20f, 0.13f}, {0.16f, 0.30f, 0.50f}, {0.72f, 0.38f, 0.12f}, {0.20f, 0.40f, 0.30f}, {0.66f, 0.64f, 0.58f},
+    {0.46f, 0.14f, 0.13f}, {0.13f, 0.40f, 0.46f}, {0.74f, 0.58f, 0.18f}, {0.34f, 0.36f, 0.38f}};
+void container(std::vector<Quad>& out, Point floor, float yaw, Dice& dice, bool top, bool bottom = false) {
+    const Point paint = Liveries[size_t(dice.roll() * 8.99f)] * dice.between(1.05f, 1.35f);
+    const Axes axes = turned_by(yaw + dice.between(-0.006f, 0.006f));
+    box(out, floor + Point{0, Container[1], 0} + axes.along * dice.between(-4.0f, 4.0f), axes, Container, Ribs, Doors, paint, top, bottom);
+}
+}
+
+Grove stow(const Row& row) {
+    Grove grove;
+    Dice dice = dice_at(row.start, 0xC0A7u);
+    int before = row.least;
+    for (int i = 0; i < row.count; ++i) {
+        // Neighbors differ by one or two, never by a tower.
+        int high = std::clamp(before + int(dice.roll() * 3) - 1, row.least, row.most);
+        before = high;
+        for (int k = 0; k < high; ++k)
+            container(grove.quads, row.start + row.step * float(i) + Point{0, float(k) * (2 * Container[1] + 1.0f), 0}, row.yaw, dice, k + 1 == high);
+    }
+    enclose(grove);
+    return grove;
+}
+
+Grove erect(const Crane& crane) {
+    constexpr float Rail = 170.0f, Gauge = 150.0f, Tall = 880.0f, Mast = 1260.0f, Tail = 420.0f;
+    Grove grove;
+    auto& out = grove.quads;
+    const Axes axes = turned_by(crane.yaw);
+    const Point dark = {0.24f, 0.25f, 0.27f}, paint = crane.paint;
+    const auto at = [&](float forth, float up, float aside) { return crane.foot + axes.along * forth + Point{0, up, 0} + axes.aside * aside; };
+    for (float side : {-1.0f, 1.0f}) {
+        const float a = side * Rail;
+        beam(out, at(-Gauge, 0, a), at(-Gauge, Tall, a), 15, paint); beam(out, at(Gauge, 0, a), at(Gauge, Tall, a), 15, paint);
+        beam(out, at(-Gauge, 300, a), at(Gauge, 300, a), 12, paint); beam(out, at(-Gauge, 300, a), at(Gauge, Tall, a), 8, paint);
+        beam(out, at(Gauge, Tall, a), at(20, Mast, side * 40), 11, paint); beam(out, at(-Gauge, Tall, a), at(20, Mast, side * 40), 8, paint);
+        // Boom and its stays.
+        beam(out, at(-Tail, Tall, side * 38), at(crane.reach, Tall, side * 38), 13, paint);
+        beam(out, at(20, Mast, side * 38), at(crane.reach * 0.92f, Tall, side * 38), 4, dark);
+        beam(out, at(20, Mast, side * 38), at(crane.reach * 0.50f, Tall, side * 38), 4, dark);
+        beam(out, at(20, Mast, side * 38), at(-Tail, Tall, side * 38), 4, dark);
+    }
+    for (float forth : {-Gauge, Gauge}) { beam(out, at(forth, Tall - 16, -Rail), at(forth, Tall - 16, Rail), 14, paint); beam(out, at(forth, 40, -Rail), at(forth, 40, Rail), 13, paint); }
+    beam(out, at(20, Mast, -44), at(20, Mast, 44), 12, paint);
+    const int ties = std::max(2, int(crane.reach / 170.0f));
+    for (int i = 0; i <= ties; ++i) { const float f = -Tail + (crane.reach + Tail) * float(i) / float(ties); beam(out, at(f, Tall, -38), at(f, Tall, 38), 7, paint); }
+    box(out, at(-Tail * 0.55f, Tall + 62, 0), axes, {120, 50, 52}, Ribs, Plate, {0.70f, 0.70f, 0.68f});
+    // Trolley, cab and what it carries.
+    box(out, at(crane.load, Tall - 22, 0), axes, {46, 10, 46}, Plate, Plate, dark, true, true);
+    box(out, at(crane.load - 82, Tall - 58, 0), axes, {30, 32, 26}, Plate, Plate, {0.66f, 0.68f, 0.70f}, true, true);
+    const float hang = Tall - 330.0f;
+    for (float f : {-1.0f, 1.0f}) for (float a : {-1.0f, 1.0f}) beam(out, at(crane.load + f * 36, Tall - 28, a * 34), at(crane.load + f * 36, hang + 116, a * 110), 1.6f, dark);
+    box(out, at(crane.load, hang + 112, 0), axes, {40, 6, 235}, Plate, Plate, {0.78f, 0.60f, 0.16f}, true, true);
+    Dice dice = dice_at(crane.foot, 0x11F7u);
+    container(out, at(crane.load, hang, 0), crane.yaw + Pi * 0.5f, dice, true, true);
+    enclose(grove);
+    return grove;
+}
+
+std::vector<Grove> fend(const std::vector<Wall>& walls, const std::vector<Point>& taken, float water) {
+    constexpr float Apart = 330.0f, Clear = 230.0f, Radius = 37.0f, Hole = 19.0f, Thick = 13.0f, Chain = 150.0f;
+    constexpr int Sides = 9;
+    const Point rubber = {0.115f, 0.115f, 0.125f}, iron = {0.30f, 0.23f, 0.19f};
+    std::vector<Grove> all;
+    std::vector<Point> hung;
+    for (const Wall& wall : walls) {
+        const auto& c = wall.corners;
+        const float length = std::hypot(c[1].position[0] - c[0].position[0], c[1].position[2] - c[0].position[2]);
+        const float foot = std::min(c[0].position[1], c[1].position[1]), top = std::max(c[2].position[1], c[3].position[1]);
+        if (length < 140.0f || foot > water - 20.0f || top < water + 260.0f) continue;
+        const Point n = unit({wall.outward[0], 0, wall.outward[2]}), across = unit(cross({0, 1, 0}, n));
+        Grove grove;
+        const int count = std::max(1, int(length / Apart));
+        for (int i = 0; i < count; ++i) {
+            Point spot = between(c[0].position, c[1].position, (float(i) + 0.5f) / float(count));
+            Dice dice = dice_at(spot, 0x7193u);
+            spot[1] = water + dice.between(38.0f, 66.0f);
+            const auto close = [&](const std::vector<Point>& others, float far) {
+                return std::any_of(others.begin(), others.end(), [&](Point o) { return std::hypot(o[0] - spot[0], o[2] - spot[2]) < far; });
+            };
+            if (close(taken, Clear) || close(hung, 120.0f)) continue;
+            hung.push_back(spot);
+            const Point middle = spot + n * 2.0f;
+            const auto ring = [&](int s, float r, float ahead) {
+                const float angle = 2 * Pi * float(s) / Sides + 0.17f;
+                return middle + across * (std::cos(angle) * r) + Point{0, std::sin(angle) * r, 0} + n * ahead;
+            };
+            const std::array<std::array<float, 2>, 4> skin = {{{41, 6}, {47, 6}, {47, 14}, {41, 14}}};
+            for (int s = 0; s < Sides; ++s) {
+                const Point out_ = unit(ring(s, 1, 0) + ring(s + 1, 1, 0) - middle * 2.0f);
+                painted(grove.quads, {ring(s, Radius, 0), ring(s + 1, Radius, 0), ring(s + 1, Radius, Thick), ring(s, Radius, Thick)}, skin, out_, rubber, 1.15f);
+                painted(grove.quads, {ring(s, Radius, Thick), ring(s + 1, Radius, Thick), ring(s + 1, 28, Thick + 8), ring(s, 28, Thick + 8)}, skin, unit(n + out_ * 0.5f), rubber, 1.45f);
+                painted(grove.quads, {ring(s, 28, Thick + 8), ring(s + 1, 28, Thick + 8), ring(s + 1, Hole, Thick), ring(s, Hole, Thick)}, skin, unit(n - out_ * 0.5f), rubber, 1.2f);
+                painted(grove.quads, {ring(s, Hole, Thick), ring(s + 1, Hole, Thick), ring(s + 1, Hole, 0), ring(s, Hole, 0)}, skin, out_ * -1.0f, rubber, 0.6f);
+            }
+            for (float side : {-1.0f, 1.0f})
+                beam(grove.quads, middle + across * (side * 20.0f) + n * 9.0f + Point{0, 26, 0}, middle + across * (side * 6.0f) + n * 3.0f + Point{0, Chain, 0}, 2.0f, iron);
+            Axes plate; plate.along = across; plate.aside = n;
+            box(grove.quads, middle + n * 2.0f + Point{0, Chain, 0}, plate, {13, 9, 3}, Plate, Plate, iron);
+        }
+        if (grove.quads.empty()) continue;
+        enclose(grove);
+        all.push_back(std::move(grove));
+    }
+    return all;
+}
+
+namespace {
+void rock(Grove& grove, Point foot, float size, Dice& dice) {
+    // A round body with dents, cut flat here and there.
+    constexpr int Around = 7, Rings = 4;
+    const float turn = dice.between(0, 2 * Pi), wide = dice.between(0.85f, 1.2f), tall = dice.between(0.55f, 0.85f);
+    const Point tint = Point{1.30f, 1.22f, 1.08f} * dice.between(0.80f, 1.08f);
+    std::array<std::array<Point, Around>, Rings> body;
+    for (int r = 0; r < Rings; ++r) for (int s = 0; s < Around; ++s) {
+        const float up = float(r) / float(Rings - 1) * 0.5f * Pi, angle = turn + 2 * Pi * (float(s) + 0.4f * float(r & 1)) / Around;
+        const float far = (r + 1 == Rings ? 0.16f : std::cos(up * 0.86f)) * dice.between(0.80f, 1.12f), high = std::sin(up) * dice.between(0.88f, 1.08f);
+        body[size_t(r)][size_t(s)] = foot + Point{std::cos(angle) * far * size * wide, high * size * tall - size * 0.14f, std::sin(angle) * far * size};
+    }
+    const float shift = dice.between(0.0f, 3.0f);
+    const auto facet = [&](Point a, Point b, Point c, Point d, float u0, float u1, float v0, float v1) {
+        Point n = unit(cross(b - a, d - a));
+        const Point middle = between(between(a, c, 0.5f), between(b, d, 0.5f), 0.5f);
+        if (dot(n, middle - (foot + Point{0, size * 0.1f, 0})) < 0.0f) n = n * -1.0f;
+        painted(grove.quads, {a, b, c, d}, {{{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}}}, n, tint, 0.94f + 0.16f * n[1]);
+    };
+    for (int r = 0; r + 1 < Rings; ++r) for (int s = 0; s < Around; ++s) {
+        const int t = (s + 1) % Around;
+        const float u = Stone[0] + 1.7f * float(s) + shift * 0.5f, v = 1.0f + 9.0f * float(Rings - 2 - r) + shift;
+        facet(body[size_t(r)][size_t(s)], body[size_t(r)][size_t(t)], body[size_t(r + 1)][size_t(t)], body[size_t(r + 1)][size_t(s)], u, u + 1.7f, v, v + 9.0f);
+    }
+    // Its top, from the last ring to a point.
+    Point peak{}; for (const Point& p : body[Rings - 1]) peak = peak + p * (1.0f / Around);
+    for (int s = 0; s < Around; s += 2) {
+        const Point a = body[Rings - 1][size_t(s)], b = body[Rings - 1][size_t((s + 1) % Around)], c = body[Rings - 1][size_t((s + 2) % Around)];
+        painted(grove.quads, {a, b, s + 1 < Around ? c : b, peak}, {{{50, 4}, {54, 4}, {58, 8}, {54, 10}}}, {0, 1, 0}, tint);
+    }
+}
+}
+
+std::vector<Grove> strew(const std::vector<Edge>& feet, const std::vector<Ground>& beach) {
+    constexpr float Apart = 95.0f;
+    std::vector<Grove> all;
+    std::vector<Point> lying;
+    for (const Edge& edge : feet) {
+        const Point way = edge.b - edge.a;
+        const float length = std::hypot(way[0], way[2]);
+        if (length < 20.0f) continue;
+        const Point along = unit({way[0], 0, way[2]}), aside = {-along[2], 0, along[0]};
+        Grove grove;
+        const int count = std::max(1, int(length / Apart));
+        for (int i = 0; i < count; ++i) {
+            const Point spot = between(edge.a, edge.b, (float(i) + 0.5f) / float(count));
+            Dice dice = dice_at(spot, 0x6D2Bu);
+            // Heaps with gaps between them.
+            const float heap = std::sin(spot[0] * 0.0061f + 1.3f) + std::sin(spot[2] * 0.0047f) + dice.between(-0.7f, 0.7f);
+            if (heap < -0.1f) continue;
+            for (float side : {-1.0f, 1.0f}) for (int k = 0; k < (heap > 1.0f ? 3 : 2); ++k) {
+                const float size = k == 0 ? dice.between(38.0f, 78.0f) : dice.between(14.0f, 36.0f);
+                Point p = spot + aside * (side * (k == 0 ? size * 0.75f : dice.between(26.0f, 78.0f))) + along * dice.between(-46.0f, 46.0f);
+                float y = 0, there = 0;
+                if (!height(beach, p[0], p[2], y) || !height(beach, spot[0] + aside[0] * side * 70.0f, spot[2] + aside[2] * side * 70.0f, there) || y > 20.0f) continue;
+                if (std::any_of(lying.begin(), lying.end(), [&](Point o) { return std::hypot(o[0] - p[0], o[2] - p[2]) < size * 0.9f; })) continue;
+                p[1] = y; lying.push_back(p);
+                rock(grove, p, size, dice);
+            }
+        }
+        if (grove.quads.empty()) continue;
+        enclose(grove);
+        all.push_back(std::move(grove));
+    }
+    return all;
+}
+
+namespace {
+constexpr Point Pink = {1.0f, 0.28f, 0.72f}, Cyan = {0.20f, 0.80f, 1.0f}, Amber = {1.0f, 0.66f, 0.30f}, White = {1.0f, 0.86f, 0.66f}, Night = {0.34f, 0.33f, 0.56f};
+constexpr std::array<float, 2> Masonry = {17.0f, 31.0f};
+constexpr float MasonryHigh = 17.0f, MasonryLow = 31.0f;
+// Without any light but its own.
+void plain(std::vector<Quad>& out, const std::array<Point, 4>& p, std::array<float, 2> u, std::array<float, 2> v, Point normal, Point tint) {
+    painted(out, p, {{{u[0], v[1]}, {u[1], v[1]}, {u[1], v[0]}, {u[0], v[0]}}}, normal, tint, 1.0f / daylight(normal));
+}
+void shine(std::vector<Quad>& out, const std::array<Point, 4>& p, Point normal, Point low, Point high) {
+    const bool front = dot(cross(p[1] - p[0], p[2] - p[0]), normal) > 0.0f;
+    Quad quad;
+    for (int i = 0; i < 4; ++i) { const int k = front ? i : 3 - i; quad[i] = shining(p[k], (k < 2 ? low : high) * 255.0f); }
+    out.push_back(quad);
+}
+Point pale(Point color, float t) { return between(color, Point{1, 1, 1}, t); }
+void tube(std::vector<Quad>& out, Point from, Point to, float thick, Point color) {
+    const Point way = unit(to - from), side = std::fabs(way[1]) > 0.9f ? Point{1, 0, 0} : unit(cross(way, {0, 1, 0})), up = unit(cross(side, way));
+    for (int i = 0; i < 4; ++i) {
+        const Point a = (i & 1 ? side : up) * (i < 2 ? 1.0f : -1.0f), b = i & 1 ? up : side;
+        shine(out, {from + (a - b) * thick, to + (a - b) * thick, to + (a + b) * thick, from + (a + b) * thick}, a, pale(color, 0.25f), pale(color, 0.25f));
+    }
+}
+void globe(std::vector<Quad>& out, Point middle, float radius, Point color) {
+    constexpr int Sides = 8;
+    const Point rim = pale(color, 0.10f), heart = pale(color, 0.70f), middling = pale(color, 0.42f);
+    const auto at = [&](int s, float height, float wide) {
+        const float a = 2 * Pi * float(s) / Sides;
+        return middle + Point{std::cos(a) * wide, height, std::sin(a) * wide} * radius;
+    };
+    for (int s = 0; s < Sides; ++s) for (float half : {-1.0f, 1.0f}) {
+        shine(out, {at(s, 0, 1), at(s + 1, 0, 1), at(s + 1, 0.57f * half, 0.82f), at(s, 0.57f * half, 0.82f)}, unit(at(s, 0.3f * half, 1) + at(s + 1, 0.3f * half, 1) - middle * 2.0f), heart, middling);
+        shine(out, {at(s, 0.57f * half, 0.82f), at(s + 1, 0.57f * half, 0.82f), at(s + 1, 0.94f * half, 0.34f), at(s, 0.94f * half, 0.34f)}, unit(at(s, 1.4f * half, 1) + at(s + 1, 1.4f * half, 1) - middle * 2.0f), middling, rim);
+    }
+    for (float half : {-1.0f, 1.0f}) for (int k : {0, 2, 4})
+        shine(out, {at(0, 0.94f * half, 0.34f), at(k + 1, 0.94f * half, 0.34f), at(k + 2, 0.94f * half, 0.34f), at(k + 3, 0.94f * half, 0.34f)}, {0, half, 0}, rim, rim);
+}
+void slab(std::vector<Quad>& out, Point from, Point to, Point ahead, float deep, float high, Point tint) {
+    // A bar along a wall: its front, top and underside.
+    const Point up = {0, high * 0.5f, 0}, out_ = ahead * deep;
+    const std::array<float, 2> v = {MasonryHigh, MasonryHigh + 4.0f};
+    plain(out, {from + out_ - up, to + out_ - up, to + out_ + up, from + out_ + up}, Masonry, v, ahead, tint);
+    plain(out, {from + up, to + up, to + out_ + up, from + out_ + up}, Masonry, v, {0, 1, 0}, tint * 1.15f);
+    plain(out, {from - up, to - up, to + out_ - up, from + out_ - up}, Masonry, v, {0, -1, 0}, tint * 0.6f);
+}
+void block(std::vector<Quad>& out, Point middle, Point half, Point tint) {
+    const Axes axes;
+    for (int axis : {0, 2}) for (float s : {-1.0f, 1.0f}) {
+        const Point n = (axis ? axes.aside : axes.along) * s, across = (axis ? axes.along * half[0] : axes.aside * half[2]), away = middle + n * half[size_t(axis)], up = {0, half[1], 0};
+        plain(out, {away - across - up, away + across - up, away + across + up, away - across + up}, Masonry, {MasonryHigh, MasonryLow}, n, tint);
+    }
+}
+void close(std::vector<Grove>& all, Grove&& grove) {
+    if (grove.quads.empty()) return;
+    enclose(grove);
+    all.push_back(std::move(grove));
+}
+}
+
+void dress(const Wall& wall, Point neon, City& city) {
+    constexpr float Apart = 118.0f, Floor = 124.0f, Ahead = 8.0f;
+    const auto& c = wall.corners;
+    const Point left = c[0].position, right = {c[1].position[0], left[1], c[1].position[2]}, ahead = unit({wall.outward[0], 0, wall.outward[2]}), along = unit(right - left);
+    const float width = std::sqrt(dot(right - left, right - left)), high = std::min(c[2].position[1], c[3].position[1]) - left[1];
+    const int columns = int(width / Apart), floors = int((high - 40.0f) / Floor);
+    if (columns < 1 || floors < 1) return;
+    Grove solid, glow, bright;
+    Dice dice = dice_at(left + right, 0x31D0u);
+    for (int f = 0; f < floors; ++f) {
+        const float y = 30.0f + Floor * (float(f) + 0.5f);
+        slab(solid.quads, left + Point{0, y - 57, 0}, right + Point{0, y - 57, 0}, ahead, f == 0 ? 20.0f : 13.0f, f == 0 ? 14.0f : 8.0f, Night);
+        for (int k = 0; k < columns; ++k) {
+            const Point middle = left + along * (width * (float(k) + 0.5f) / float(columns)) + Point{0, y, 0} + ahead * Ahead;
+            const bool lit = dice.roll() < 0.46f, curtain = dice.roll() < 0.5f, cool = dice.roll() < 0.16f;
+            const float strong = dice.between(0.72f, 1.0f);
+            const Point tint = !lit ? Point{0.9f, 0.9f, 1.1f} : (cool ? Point{0.62f, 0.95f, 1.0f} : Point{1.0f, 0.95f, 0.88f}) * strong;
+            const std::array<float, 2> u = lit ? std::array{0.4f, 15.6f} : std::array{16.4f, 31.6f}, v = lit && !curtain ? std::array{16.4f, 31.6f} : std::array{0.4f, 15.6f};
+            const Point side = along * 37.0f, up = {0, 45.0f, 0};
+            plain(lit ? bright.quads : solid.quads, {middle - side - up, middle + side - up, middle + side + up, middle - side + up}, u, v, ahead, tint);
+        }
+    }
+    const Point top = {0, high - 6.0f, 0};
+    slab(solid.quads, left + top, right + top, ahead, 26.0f, 18.0f, Night * 1.2f);
+    tube(glow.quads, left + top + ahead * 31.0f, right + top + ahead * 31.0f, 4.5f, neon);
+    close(city.bright, std::move(bright));
+    if (width > 300.0f) for (const Point& corner : {left + along * 4.0f, right - along * 4.0f}) tube(glow.quads, corner + ahead * 9.0f + Point{0, 40, 0}, corner + ahead * 9.0f + top, 4.0f, neon);
+    close(city.solid, std::move(solid)); close(city.glow, std::move(glow));
+}
+
+void hang(const std::vector<Wall>& walls, const std::vector<Point>& taken, bool passage, City& city) {
+    const float apart = passage ? 480.0f : 470.0f, radius = passage ? 8.0f : 13.0f, clear = 190.0f;
+    int turn = 0;
+    for (const Wall& wall : walls) {
+        const auto& c = wall.corners;
+        const Point ahead = unit({wall.outward[0], 0, wall.outward[2]});
+        const float width = std::hypot(c[1].position[0] - c[0].position[0], c[1].position[2] - c[0].position[2]);
+        const float low = std::max(c[0].position[1], c[1].position[1]), high = std::min(c[2].position[1], c[3].position[1]);
+        if (width < 240.0f || low > 0.0f || high < 90.0f) continue;
+        const float y = std::min(high - 24.0f, 200.0f);
+        const int count = std::max(1, int(std::lround(width / apart)));
+        Grove solid, glow, halo;
+        for (int i = 0; i < count; ++i) {
+            const Point foot = between(c[0].position, c[1].position, (float(i) + 0.5f) / float(count)), at = {foot[0], y, foot[2]}, lamp = at + ahead * (radius + 7.0f);
+            const auto near = [&](Point p, float reach) { return std::hypot(p[0] - lamp[0], p[2] - lamp[2]) < reach; };
+            if (std::any_of(taken.begin(), taken.end(), [&](const Point& p) { return near(p, clear); }) ||
+                std::any_of(city.lamps.begin(), city.lamps.end(), [&](const Lamp& other) { return near(other.at, 260.0f); })) continue;
+            const Point color = passage ? White : std::array{Pink, Cyan, Amber, Cyan, Pink, Cyan}[size_t(turn++ % 6)];
+            const Axes axes{unit(cross({0, 1, 0}, ahead)), {0, 1, 0}, ahead};
+            box(solid.quads, at + ahead * 3.0f, axes, {9, 15, 3}, Masonry, Masonry, Night * 0.8f);
+            box(solid.quads, at + ahead * (radius * 0.5f + 5.0f) + Point{0, radius + 3.0f, 0}, axes, {3, 3, radius * 0.5f + 5.0f}, Masonry, Masonry, Night * 0.6f, true, true);
+            globe(glow.quads, lamp, radius, color);
+            city.lamps.push_back({lamp, passage ? color * 0.42f : color, ahead});
+            // As far as the wall reaches.
+            const float wide = passage ? 95.0f : 150.0f, over = std::min(wide, high - y), under = std::min(wide, y + 20.0f);
+            const Point middle = at + ahead * 4.0f, side = axes.along * std::min(wide, width * 0.5f / float(count));
+            painted(halo.quads, {middle - side - Point{0, under, 0}, middle + side - Point{0, under, 0}, middle + side + Point{0, over, 0}, middle - side + Point{0, over, 0}},
+                {{{0.5f, 16 + 15.5f * under / wide}, {31.5f, 16 + 15.5f * under / wide}, {31.5f, 16 - 15.5f * over / wide}, {0.5f, 16 - 15.5f * over / wide}}}, ahead, color, 1.0f / daylight(ahead));
+        }
+        close(city.halo, std::move(halo));
+        close(city.solid, std::move(solid)); close(city.glow, std::move(glow));
+    }
+}
+
+void line(const std::vector<Wall>& railings, City& city) {
+    constexpr float Apart = 330.0f, Tall = 62.0f, Radius = 13.0f;
+    for (const Wall& wall : railings) {
+        const auto& c = wall.corners;
+        const Point along = c[2].position - c[3].position;
+        const float width = std::hypot(along[0], along[2]);
+        if (width < 200.0f || c[0].position[1] < 60.0f) continue;
+        const int count = std::max(1, int(std::lround(width / Apart)));
+        Grove solid, glow;
+        for (int i = 0; i < count; ++i) {
+            const Point top = c[3].position + along * ((float(i) + 0.5f) / float(count));
+            beam(solid.quads, top + Point{0, -70, 0}, top + Point{0, Tall, 0}, 4.0f, Night * 0.7f);
+            const Point lamp = top + Point{0, Tall + Radius, 0};
+            globe(glow.quads, lamp, Radius, Amber);
+            city.lamps.push_back({lamp, Amber * 0.34f, {}});
+        }
+        close(city.solid, std::move(solid)); close(city.glow, std::move(glow));
+    }
+}
+
+void drift(uint16_t motion, City& city) {
+    int turn = 0;
+    for (const Lamp& lamp : city.lamps) {
+        if (dot(lamp.outward, lamp.outward) < 0.5f || lamp.at[1] < 100.0f || turn++ % 3 != 0) continue;
+        Dice dice = dice_at(lamp.at, 0x3157u);
+        const Point foot = lamp.at + lamp.outward * dice.between(260.0f, 560.0f), color = between({0.66f, 0.66f, 0.88f}, lamp.color, 0.18f);
+        const float yaw = dice.between(0.0f, Pi), high = dice.between(115.0f, 180.0f);
+        Grove grove;
+        // Crossed, so that it shows from everywhere.
+        for (int k = 0; k < 2; ++k) {
+            const float angle = yaw + float(k) * dice.between(1.1f, 1.6f), wide = dice.between(330.0f, 560.0f);
+            const Point side = Point{std::cos(angle), 0, std::sin(angle)} * wide, low = {foot[0], -24.0f, foot[2]}, up = {0, high + 24.0f, 0}, n = {-std::sin(angle), 0, std::cos(angle)};
+            for (float facing : {1.0f, -1.0f}) {
+                painted(grove.quads, {low - side, low + side, low + side + up, low - side + up}, {{{0.5f, 31.5f}, {63.5f, 31.5f}, {63.5f, 0.5f}, {0.5f, 0.5f}}}, n * facing, color, 1.0f / daylight(n * facing));
+                for (Vertex& v : grove.quads.back()) v.motion = motion;
+            }
+        }
+        close(city.mist, std::move(grove));
+    }
+}
+
+Grove shaft(float low, float high, float foot, float top, Point color) {
+    Grove grove;
+    for (int k = 0; k < 3; ++k) {
+        const float angle = float(k) * Pi / 3.0f;
+        const Point side = {std::cos(angle), 0, std::sin(angle)}, n = {-std::sin(angle), 0, std::cos(angle)};
+        // Not from the brightest rows: the planes add up.
+        for (float facing : {1.0f, -1.0f})
+            painted(grove.quads, {Point{0, low, 0} - side * foot, Point{0, low, 0} + side * foot, Point{0, high, 0} + side * top, Point{0, high, 0} - side * top},
+                {{{0.5f, 50}, {31.5f, 50}, {31.5f, 6}, {0.5f, 6}}}, n * facing, color, 1.0f / daylight(n * facing));
+    }
+    enclose(grove);
+    return grove;
+}
+
+void warn(Point foot, float height, City& city) {
+    Grove solid, glow;
+    const Point top = foot + Point{0, height, 0};
+    const auto pole = [&](Point a, Point b, float thick) {
+        const Point middle = between(a, b, 0.5f);
+        block(solid.quads, middle, {thick, (b[1] - a[1]) * 0.5f, thick}, Night * 0.7f);
+    };
+    pole(foot, foot + Point{0, height * 0.55f, 0}, 9.0f); pole(foot + Point{0, height * 0.55f, 0}, top, 5.0f);
+    globe(glow.quads, top, 16.0f, {1.0f, 0.10f, 0.06f});
+    globe(glow.quads, foot + Point{0, height * 0.55f, 0} + Point{0, 6, 0}, 12.0f, {1.0f, 0.10f, 0.06f});
+    close(city.solid, std::move(solid)); close(city.glow, std::move(glow));
+}
+
+void skyline(const Shore& shore, Point course, City& city) {
+    constexpr float Room = 112.0f, Storey = 125.0f; // One small window of the picture.
+    Grove solid, glow;
+    Dice dice = dice_at(shore.from, 0x5C11u);
+    const Point way = shore.to - shore.from, back = [&] { Point n = unit(cross(way, {0, 1, 0})); return dot(n, course - shore.from) > 0.0f ? n * -1.0f : n; }();
+    const auto tower = [&](Point foot, float wide, float deep, float high, float from, Point tint) {
+        for (int axis : {0, 2}) {
+            const Point n = axis ? Point{0, 0, course[2] > foot[2] ? 1.0f : -1.0f} : Point{course[0] > foot[0] ? 1.0f : -1.0f, 0, 0};
+            const Point across = axis ? Point{1, 0, 0} : Point{0, 0, 1};
+            const int rooms = std::clamp(int((axis ? wide : deep) / Room), 2, 8);
+            const float half = float(rooms) * Room * 0.5f, u = 32.0f + 4.0f * float(int(dice.roll() * float(9 - rooms) * 0.999f));
+            const Point side = foot + n * ((axis ? deep : wide) * 0.5f);
+            // Whole floors only, eight to a picture.
+            for (int floor = 0, floors = std::max(1, int((high - from) / Storey)); floor < floors;) {
+                const int now = std::min(8, floors - floor);
+                const float a = from + float(floor) * Storey, b = a + float(now) * Storey;
+                plain(solid.quads, {side - across * half + Point{0, a, 0}, side + across * half + Point{0, a, 0}, side + across * half + Point{0, b, 0}, side - across * half + Point{0, b, 0}},
+                    {u + 0.05f, u + 4.0f * float(rooms) - 0.05f}, {0.05f, 4.0f * float(now) - 0.05f}, n, tint);
+                floor += now;
+            }
+        }
+    };
+    for (int i = 0; i < shore.count; ++i) {
+        const Point foot = shore.from + way * ((float(i) + dice.between(0.2f, 0.8f)) / float(shore.count)) + back * (dice.roll() * shore.deep);
+        const float grade = dice.roll(), high = shore.low + (shore.high - shore.low) * grade * grade;
+        const float wide = float(int(dice.between(4.0f, 8.0f))) * Room, deep = float(int(dice.between(3.0f, 7.0f))) * Room;
+        const Point tint = dice.roll() < 0.7f ? Point{1.0f, 0.94f, 0.90f} : Point{0.82f, 0.94f, 1.10f};
+        const float body = std::floor(high / Storey) * Storey;
+        tower(foot, wide, deep, body, 0.0f, tint * dice.between(0.75f, 1.0f));
+        float top = body;
+        if (dice.roll() < 0.4f) { top = body + 3.0f * Storey; tower(foot, wide - 2 * Room, std::max(deep - 2 * Room, 2 * Room), top, body, tint * 0.85f); }
+        if (high > shore.low + (shore.high - shore.low) * 0.30f) {
+            block(solid.quads, foot + Point{0, top + 110, 0}, {8, 110, 8}, Night * 0.3f);
+            globe(glow.quads, foot + Point{0, top + 232, 0}, 26.0f, {1.0f, 0.08f, 0.05f});
+        } else if (dice.roll() < 0.35f) {
+            const Point color = dice.roll() < 0.5f ? Pink : Cyan, n = back * -1.0f, across = unit(cross(n, {0, 1, 0}));
+            tube(glow.quads, foot + n * (deep * 0.5f + 60) - across * (wide * 0.3f) + Point{0, top + 24, 0}, foot + n * (deep * 0.5f + 60) + across * (wide * 0.3f) + Point{0, top + 24, 0}, 13.0f, color);
+        }
+    }
+    // The bank they stand on.
+    const Point front = back * -520.0f, up = {0, 70, 0}, down = {0, -60, 0}, wide = unit(way) * 500.0f;
+    const Point a = shore.from + front - wide, b = shore.to + front + wide, n = back * -1.0f;
+    for (int i = 0; i < 6; ++i) {
+        const Point l = between(a, b, float(i) / 6.0f), r = between(a, b, float(i + 1) / 6.0f);
+        plain(solid.quads, {l + down, r + down, r + up, l + up}, Masonry, {MasonryHigh, MasonryLow}, n, {0.10f, 0.10f, 0.17f});
+        plain(solid.quads, {l + up, r + up, r + up + back * (shore.deep + 900), l + up + back * (shore.deep + 900)}, Masonry, {MasonryHigh, MasonryLow}, {0, 1, 0}, {0.07f, 0.07f, 0.12f});
+        for (int k = 0; k < 2; ++k) globe(glow.quads, between(l, r, 0.25f + 0.5f * float(k)) + Point{0, 120, 0}, 15.0f, Amber);
+    }
+    close(city.bright, std::move(solid)); close(city.glow, std::move(glow));
+}
 }

@@ -75,4 +75,45 @@ struct Window {
 void illuminate(const Wall& wall, const Window& window, float pictureHeight, std::vector<Quad>& glow);
 // Bushes along the top of a bare bank. Same texture as the trees.
 void hem(const Wall& wall, Point tint, std::vector<Quad>& out);
+
+// Containers, cranes, fenders and rocks. Their texture is wr64_harbor_texture.hpp;
+// colors are paint and light in one.
+struct Row { Point start; Point step; int count; float yaw; int least, most; }; // Stacks of containers and how high they are.
+Grove stow(const Row& row);
+// A crane on four legs. Its boom reaches out over the water at a right angle to its rails.
+struct Crane { Point foot; float yaw, reach, load; Point paint; }; // Load: how far out its container hangs.
+Grove erect(const Crane& crane);
+// Tires on chains along the walls of a dock, clear of anything mounted there.
+std::vector<Grove> fend(const std::vector<Wall>& walls, const std::vector<Point>& taken, float water);
+// Rocks along the foot of walls that stand on a beach.
+std::vector<Grove> strew(const std::vector<Edge>& feet, const std::vector<Ground>& beach);
+
+// A city at night. Its texture is wr64_city_texture.hpp. What goes to glow
+// shines by itself: the colors are light and it has no picture.
+struct Lamp { Point at{}, color{}, outward{}; }; // Colors up to one; without a direction it shines all around.
+struct City {
+    std::vector<Grove> solid, glow;
+    std::vector<Grove> bright; // With the picture, but no mist of the distance dims it.
+    std::vector<Grove> halo;   // Light on the walls around the lamps; the picture is a soft spot of 32 by 32 texels.
+    std::vector<Grove> mist;   // Wisps over the water, see drift().
+    std::vector<Lamp> lamps;
+};
+// Rows of windows, ledges and neon along the edges of a plain front.
+void dress(const Wall& wall, Point neon, City& city);
+// Round lamps along walls that stand in the water, clear of anything mounted
+// there. In a passage they are white.
+void hang(const std::vector<Wall>& walls, const std::vector<Point>& taken, bool passage, City& city);
+// Lanterns on the posts of a railing.
+void line(const std::vector<Wall>& railings, City& city);
+// Single low wisps of mist on the water before some of the lamps on its walls. The
+// whole picture is one wisp; it goes slowly to and fro with the wind.
+void drift(uint16_t motion, City& city);
+// A shaft of light that widens upward, three crossed planes. The picture of 32 by 64
+// texels is soft to its sides and brightest at its lower edge.
+Grove shaft(float low, float high, float foot, float top, Point color);
+// A mast with a red light.
+void warn(Point foot, float height, City& city);
+// Towers on the far shore, in a row from one point to another. Only the sides toward the course.
+struct Shore { Point from, to; int count; float deep, low, high; };
+void skyline(const Shore& shore, Point course, City& city);
 }

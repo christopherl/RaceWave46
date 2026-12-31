@@ -17,6 +17,14 @@
 
 #define WR64_FOAM_WINDOW 224
 #define WR64_CAP_WINDOW 96
+#define WR64_LAMPS 28
+
+// Nearest lamps of the scenery, see rt64_wr64_lamps.h.
+struct Wr64LampRecord {
+    float4 at; // Position, strength.
+    float4 color;
+    float4 outward; // Across the ground, x and z; zero shines all around.
+};
 
 cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64Camera;
@@ -50,6 +58,7 @@ cbuffer Wr64ReflectionParams : register(b25, space0) {
     float4 wr64CapDrift; // Wind direction, distance drifted, share of the storm look.
     uint4 wr64FoamCells[WR64_FOAM_WINDOW * WR64_FOAM_WINDOW / 16]; // One byte per cell.
     uint4 wr64CapCells[WR64_CAP_WINDOW * WR64_CAP_WINDOW / 16];
+    Wr64LampRecord wr64Lamps[WR64_LAMPS];
 };
 
 float wr64ReflectionMaxDistance() {

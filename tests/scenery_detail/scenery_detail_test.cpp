@@ -1,3 +1,4 @@
+#include "common/rt64_wr64_lamps.h"
 #include "wr64_scenery_geometry.hpp"
 #include "wr64_palm_texture.hpp"
 #include "wr64_tree_texture.hpp"
@@ -11,6 +12,107 @@ using namespace wr64::scenery_geometry;
 namespace {
 void require(bool ok, const char* what) {
     if (!ok) { std::fprintf(stderr, "FAILED: %s\n", what); std::exit(1); }
+}
+
+size_t sound(const std::vector<Grove>& groves) {
+    size_t quads = 0;
+    for (const Grove& grove : groves) for (const Quad& quad : grove.quads) {
+        ++quads;
+        for (const Vertex& v : quad) {
+            for (int i = 0; i < 3; ++i) require(v.position[i] >= grove.low[i] && v.position[i] <= grove.high[i], "a model's box holds all of it");
+            require(v.texcoord[0] >= 0 && v.texcoord[0] < 64 * 32 && v.texcoord[1] >= 0 && v.texcoord[1] < 32 * 32, "models stay on their picture");
+            require(v.motion == 0, "steel and stone stand still in the wind");
+        }
+    }
+    return quads;
+}
+void harbor() {
+    const Grove row = stow({{100, 590, 0}, {0, 0, 530}, 6, 1.5707963f, 2, 4});
+    const size_t quads = sound({row});
+    require(quads >= 6 * (2 * 4 + 1) && quads <= 6 * (4 * 4 + 1), "stacks of two to four");
+    require(row.low[1] >= 589 && row.high[1] <= 590 + 4 * 108, "stand on the deck");
+    require(stow({{100, 590, 0}, {0, 0, 530}, 6, 1.5707963f, 2, 4}).quads[7][1].color == row.quads[7][1].color, "the same load every time");
+    const Grove crane = erect({{-720, 590, -1900}, 3.14159265f, 3900, 3480, {0.2f, 0.36f, 0.56f}});
+    require(sound({crane}) < 400 && crane.low[0] < -720 - 3890 && crane.high[0] < 0, "the boom reaches out to its side");
+    require(crane.low[1] >= 575 && [&] {
+        for (const Quad& quad : crane.quads) for (const Vertex& v : quad) if (v.position[0] < -3900 && v.position[1] < 1000) return false;
+        return true;
+    }(), "nothing hangs down to the riders");
+
+    const auto wall_at = [](float x0, float x1, float foot) {
+        Wall wall;
+        require(wall_of({WallCorner{{x0, foot, 0}, {0, 64}}, WallCorner{{x1, foot, 0}, {64, 64}}, WallCorner{{x1, 600, 0}, {64, 0}}, WallCorner{{x0, 600, 0}, {0, 0}}}, {0, 0, 100}, wall), "a wall");
+        return wall;
+    };
+    const auto tires = fend({wall_at(0, 1000, -100)}, {}, 0);
+    require(tires.size() == 1 && sound(tires) < 3 * 60, "tires along a wall");
+    require(tires[0].low[2] >= -1 && tires[0].high[2] <= 30 && tires[0].low[1] > -12, "close to it and above the water");
+    require(fend({wall_at(0, 1000, -100)}, {Point{500, 50, 0}}, 0)[0].quads.size() < tires[0].quads.size(), "none over a sign");
+    require(fend({wall_at(0, 1000, 300)}, {}, 0).empty(), "none where the wall ends above the water");
+
+    const std::vector<Ground> beach = {Ground{Point{-500, -50, 0}, Point{2500, -50, 0}, Point{2500, -50, 900}}, Ground{Point{-500, -50, 0}, Point{2500, -50, 900}, Point{-500, -50, 900}}};
+    const auto rocks = strew({{{0, -50, 0}, {2000, -50, 0}}}, beach);
+    require(!rocks.empty() && sound(rocks) < 2500, "rocks at the foot of a wall");
+    for (const Grove& g : rocks) require(g.low[1] > -75 && g.high[1] < 40, "lie on the sand and stay low");
+    require(strew({{{0, -50, 0}, {2000, -50, 0}}}, {}).empty(), "no rocks without a beach");
+}
+
+void city() {
+    const auto wall_at = [](float x0, float x1, float foot, float top) {
+        Wall wall;
+        require(wall_of({WallCorner{{x0, foot, 0}, {0, 64}}, WallCorner{{x1, foot, 0}, {64, 64}}, WallCorner{{x1, top, 0}, {64, 0}}, WallCorner{{x0, top, 0}, {0, 0}}}, {0, 0, 100}, wall), "a wall");
+        return wall;
+    };
+    const auto shines = [](const std::vector<Grove>& groves) {
+        for (const Grove& grove : groves) for (const Quad& quad : grove.quads) for (const Vertex& v : quad)
+            for (int i = 0; i < 3; ++i) require(v.position[i] >= grove.low[i] && v.position[i] <= grove.high[i], "a light's box holds all of it");
+    };
+    City front;
+    dress(wall_at(0, 1000, 150, 1150), {1, 0.3f, 0.7f}, front);
+    require(front.solid.size() == 1 && front.glow.size() == 1 && front.lamps.empty(), "a front has windows and neon");
+    require(sound(front.solid) > 50 && front.solid[0].low[1] >= 140 && front.solid[0].high[1] <= 1165, "within its wall");
+    require(front.solid[0].low[2] >= 0 && front.solid[0].high[2] < 40, "right in front of it");
+    shines(front.glow);
+
+    City quay;
+    hang({wall_at(0, 2000, -150, 150)}, {}, false, quay);
+    require(quay.lamps.size() == 4, "a lamp every twelve meters");
+    for (const Lamp& lamp : quay.lamps) require(lamp.at[1] > 60 && lamp.at[1] < 150 && lamp.at[2] > 5 && lamp.outward[2] > 0.99f, "above the water, facing it");
+    sound(quay.solid); shines(quay.glow);
+    drift(3, quay);
+    require(quay.mist.size() == 2, "a wisp before every third lamp");
+    for (const Grove& g : quay.mist) require(g.high[1] < 190 && g.quads[0][0].motion == 3, "low, and moving");
+    const Grove light = shaft(-150, 500, 80, 180, {1, 1, 0.5f});
+    require(light.quads.size() == 6 && light.low[1] == -150 && light.high[1] == 500 && light.high[0] <= 181, "a shaft of three planes, seen from both sides");
+    City sign;
+    hang({wall_at(0, 2000, -150, 150)}, {Point{1250, 100, 0}}, false, sign);
+    require(sign.lamps.size() == 3, "none on a banner");
+    City land;
+    hang({wall_at(0, 2000, 150, 600)}, {}, false, land);
+    require(land.lamps.empty(), "none away from the water");
+    hang({wall_at(0, 2000, -150, 150)}, {}, false, quay);
+    require(quay.lamps.size() == 4, "none twice in a place");
+
+    City bridge;
+    line({wall_at(0, 1000, 150, 250)}, bridge);
+    require(bridge.lamps.size() == 3 && bridge.lamps[0].outward == Point{} && bridge.lamps[0].at[1] > 300, "lanterns above a railing");
+
+    City far;
+    skyline({{-7600, 0, -4200}, {-7600, 0, 6200}, 13, 1800, 700, 2700}, {2000, 0, -1500}, far);
+    require(far.lamps.empty() && far.bright.size() == 1 && sound(far.bright) < 400, "a light row of towers");
+    require(far.bright[0].high[0] < -6500 && far.bright[0].high[1] > 700, "beyond the course");
+    City mast;
+    warn({0, 1840, 2400}, 420, mast);
+    require(mast.glow.size() == 1 && mast.glow[0].high[1] > 2250, "red lights on a mast");
+    shines(mast.glow);
+
+    std::vector<RT64::Wr64Lamp> lamps;
+    for (int i = 0; i < 50; ++i) lamps.push_back({{float(i) * 100, 120, 0}, {1, 1, 1}, {0, 1}});
+    const auto nearest = RT64::wr64NearestLamps(lamps, 0, 0);
+    require(nearest[0].at[0] == 0 && nearest[0].strength == 1 && nearest.back().strength > 0 && nearest.back().strength < 0.5f, "the nearest lamps, dimmer at the end");
+    lamps.resize(3);
+    const auto few = RT64::wr64NearestLamps(lamps, 0, 0);
+    require(few[2].strength == 1 && few[3].strength == 0, "all of a few");
 }
 
 void trees() {
@@ -169,6 +271,8 @@ static void hills() {
 }
 
 int main() {
+    harbor();
+    city();
     hills();
     trees(); palms(); reliefs(); wind();
     int clear = 0;

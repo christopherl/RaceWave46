@@ -28,8 +28,9 @@ LIBRARY_EXPORT void Wr64Surface(float4 position, float2 uv, float4 smoothColor, 
     if (!RasterPS(rp, position, uv, smoothColor, flatColor,
         frontFace, pixelColor, pixelAlpha)) discard;
     if (wr64ShadowMapLight.w != 1) return;
-    // Lanterns, see wr64_scenery_detail.cpp: no shadow falls on a lamp.
-    if ((rp.ccL & 0xFFFFFF) == 0xEFFFFF) return;
+    // Lanterns and lit windows, see wr64_scenery_detail.cpp: they bring their own
+    // light, so no shadow falls on them. The game writes neither combiner like this.
+    if ((rp.ccL & 0xFFFFFF) == 0xEFFFFF || (rp.ccL & 0xFFFFFF) == 0x127FFE) return;
 
     // Apply visibility to the surface contribution, not atmospheric fog.
     // These are the native standard-fog and unforced opaque pass-through

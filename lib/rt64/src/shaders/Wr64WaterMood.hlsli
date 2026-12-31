@@ -38,6 +38,34 @@ float2 wr64MoodFloes(float2 p) {
     return float2(sqrt(second) - sqrt(first), id);
 }
 
+// Light of the lamps nearby: a round pool below each, and its round image where
+// the surface mirrors it. Only the side a lamp faces, so none shines through a wall.
+float3 wr64MoodLamps(float3 place, float3 n, float2 slope, float3 v) {
+    // Small ripples only fray the image; in full they would draw it out into a band.
+    const float3 r = reflect(-v, normalize(n - float3(slope.x, 0.0f, slope.y) * 0.30f));
+    float3 sum = 0.0f;
+    for (int i = 0; i < WR64_LAMPS; ++i) {
+        const Wr64LampRecord lamp = wr64Lamps[i];
+        if (!(lamp.at.w > 0.0f)) break;
+        const float3 to = lamp.at.xyz - place;
+        const float across = dot(to.xz, to.xz);
+        [branch] if (across < 1100.0f * 1100.0f) {
+            const float2 out_ = lamp.outward.xy;
+            const float front = dot(out_, out_) > 0.0f ? smoothstep(-6.0f, 30.0f, -dot(to.xz, out_)) : 1.0f;
+            // Facets that lean toward the lamp catch more of it.
+            const float lean = saturate(0.55f + 2.6f * dot(slope, to.xz) * rsqrt(across + 1.0f));
+            const float pool = exp(-across / (2.0f * 165.0f * 165.0f)) * (0.18f + 0.60f * lean);
+            const float along = max(dot(to, r), 0.0f);
+            const float size = 24.0f + 0.055f * along;
+            const float miss = dot(to, to) - along * along;
+            const float image = exp(-miss / (size * size)) * saturate(1.25f - across / (880.0f * 880.0f));
+            sum += lamp.color.rgb * ((pool + 1.15f * image) * front * lamp.at.w);
+        }
+    }
+    // Many lamps together do not dazzle.
+    return sum / (1.0f + 0.4f * max(sum.r, max(sum.g, sum.b)));
+}
+
 void wr64WaterMood(int mood, Wr64WaterDetail detail, float2 p, float3 n, float3 v, float range, float light,
     inout float4 color, inout float4 alpha) {
     const float2 slope = detail.slope;
@@ -88,18 +116,11 @@ void wr64WaterMood(int mood, Wr64WaterDetail detail, float2 p, float3 n, float3 
         const float3 rainbow = 0.5f + 0.5f * cos(6.2831853f * (phase + float3(0.0f, 0.33f, 0.67f)));
         glow = patch * rainbow * (0.07f + 0.17f * light) * saturate(1.5f - detail.footprint * 0.02f);
     }
-    else if (mood == 7) { // Twilight City: neon on black water.
+    else if (mood == 7) { // Twilight City: black water below the lamps on its walls.
         body = float3(0.004f, 0.006f, 0.024f) + light * float3(0.16f, 0.17f, 0.32f);
         share = 0.80f;
         cover = lerp(alpha.a, 1.0f, 0.60f);
-        // Lights stand in fixed directions; the waves draw them out toward us.
-        const float3 bent = normalize(n - float3(slope.x, 0.0f, slope.y) * 0.8f);
-        const float3 r = reflect(-v, bent);
-        const float2 way = r.xz * rsqrt(max(dot(r.xz, r.xz), 1e-6f));
-        const float2 lamp = wr64FoamNoise2(way * 11.0f + 40.0f);
-        const float on = smoothstep(0.46f, 0.72f, lamp.x);
-        const float3 neon = lerp(float3(1.0f, 0.10f, 0.62f), float3(0.06f, 0.75f, 1.0f), smoothstep(0.38f, 0.62f, lamp.y));
-        glow = on * neon * saturate(1.25f - abs(r.y) * 2.2f) * (0.22f + 0.95f * grazing * grazing);
+        glow = wr64MoodLamps(wr64Camera.xyz - v * range, n, slope, v);
     }
     else if (mood == 8) { // Southern Island: reef between emerald and blue.
         const float2 reef = wr64FoamNoise2(p * 0.0021f + 3.0f), rough = wr64FoamNoise2(p * 0.0085f + slope * 0.3f);

@@ -10,6 +10,7 @@
 
 #include "common/rt64_emulator_configuration.h"
 #include "common/rt64_user_configuration.h"
+#include "common/rt64_wr64_lamps.h"
 #include "common/rt64_wr64_water_adjacency.h"
 #include "common/rt64_wr64_water_detail.h"
 #include "common/rt64_wr64_water_foam.h"
@@ -181,8 +182,9 @@ namespace RT64 {
             interop::float4 capDrift = {}; // Wind direction, distance drifted, storm.
             std::array<uint8_t, Wr64WaterFoamMap::PackedBytes> foamCells = {};
             std::array<uint8_t, CapWindow * CapWindow> capCells = {};
+            std::array<Wr64LampRecord, Wr64LampCount> lamps = {};
         };
-        static_assert(sizeof(Wr64RTParams) == 3856 + Wr64WaterFoamMap::PackedBytes + Wr64RTParams::CapWindow * Wr64RTParams::CapWindow && sizeof(Wr64RTParams) <= 65536, "WR64 reflection constants must match the water shader");
+        static_assert(sizeof(Wr64RTParams) == 3856 + Wr64WaterFoamMap::PackedBytes + Wr64RTParams::CapWindow * Wr64RTParams::CapWindow + sizeof(Wr64LampRecord) * Wr64LampCount && sizeof(Wr64RTParams) <= 65536, "WR64 reflection constants must match the water shader");
 
         // One owner per native race view. GPU allocations and descriptor sets
         // survive together until the workload queue's existing completion fence.

@@ -13,11 +13,13 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 MATERIALS = {
+ 'beach': 'f8556182867821a9 2f322c208b5587c0 f9170961e4646ad8',
+ 'bluff': 'f8049245f0bdfc26',
  'grass': '21e6e9de7d8c918e 34e857c6baf74bd0 5874861f9c9ef5c1 000ec2eb100ad843',
  'leaves': '20fc2a639ad088a5 d37bcb3d6aa3fcd4 f3a21a80a5afe442 61b7c50372b46280 059e53e10b555eb5 e9fe5d4e20bad0eb 2f13f63d7b04587d 854e4a1eb0849af9 508a87849c630f1f',
- 'ground': '3e7615a34239a376 4ef618ac5d67e828 f419e9bcb45a3df8 f8049245f0bdfc26',
+ 'ground': '3e7615a34239a376 4ef618ac5d67e828 f419e9bcb45a3df8',
  'thatch': '6e872f8da8c7927b 9df4ebdde5e7f80b 5ac741b809d90aa3',
- 'sand': '590027fa2ccd5aed 6f00b349febca65c 03b4e6ac255a9afe 69de662798a50f78 891884735de53000 f575de14464318cc 2f322c208b5587c0 f9170961e4646ad8 f8556182867821a9',
+ 'sand': '590027fa2ccd5aed 6f00b349febca65c 03b4e6ac255a9afe 69de662798a50f78 891884735de53000 f575de14464318cc',
  'rock': 'f90d0bdcbe7cd648 eb255a76dd7880ba 1fb2ba2bee840825 197cd62c364b43c6 ef391d52a27a82c5 8d480ba0068337be 61f022b47cbf0aad a9468de189c66dd2 7c71b102822c2dcd 48d2b6e6e904e192 091f189272a70a21 96c28727430ba56d 8b3f0b40cda4b93f 106efe2c77ddcfa1 5ddc10604cd116f6 333abc7caef4fbee 8ed391f61e79143f 50a87760155877ba dde6b70aa538ff59 be57201d015f0e1c 317a8bc47cda3119',
  'concrete': '527857fe08ef69cb 899900971984b88e 52d73b8d4fb26cc8 1f26c4530c35d5b7 2a7d2d6197172974 5f83c612ce081866 4a3f84c0af513c82 9330b94e0abde36b',
  'wood_x': '21cad012d8776b3b ebbf635fddd116ed b104a053e7f3d7cb f09ca1d7960330fc 8af438aedad40a9e cf0e94c8345cf0e1 40f20c676a27eb85 20a248d23f39d505 6493b424f21b2a50',
@@ -443,6 +445,55 @@ def cliff(base, rng, wrap, moss=False):
         new = np.clip(rock * np.array([1.05, 1.0, 0.86], np.float32) * (1 - hold) + tuft * hold, 0, 1)
     return np.clip(new * ((lum(broad)[..., None] + 0.04) / (lum(blur(new, 26, wrap))[..., None] + 0.04)) ** 0.75, 0, 1)
 
+def beach(base, rng, wrap):
+    """Sand the tide has left: ripples, damp hollows, shells and bits of weed."""
+    h, w = base.shape[:2]; y = np.arange(h)[:, None] / h
+    bend = fbm(rng, h, w, 3, 3, gain=0.4) * 2.2; crest = np.sin((y * 30 + bend) * 2 * np.pi)
+    gentle = np.clip(0.55 + 1.2 * fbm(rng, h, w, 3, 3), 0, 1)
+    ripple = (crest + 0.35 * np.sin((y * 60 + 2 * bend) * 2 * np.pi)) * gentle
+    broad = fbm(rng, h, w, 4, 4)
+    grains = 0.6 * noise(rng, h, w, h / 1.5, w / 1.5) + 0.4 * noise(rng, h, w, h / 3, w / 3)
+    # The game's picture has colored specks and blots; only its broad course stays.
+    wide = blur(base, 60, wrap); far = blur(wide, 60, wrap)
+    dry = far + 0.45 * (wide - far)
+    dry = dry * np.array([1.10, 1.13, 1.20], np.float32)  # Paler, less like earth.
+    new = dry * (1 + 0.10 * relief(blur(ripple, 1.5, wrap) * 0.35, wrap, 7) + 0.05 * np.minimum(ripple, 0) + 0.10 * grains + 0.09 * broad)[..., None]
+    damp = np.clip(-broad * 2.2 - 0.35, 0, 1)[..., None]
+    new = new * (1 - 0.20 * damp * np.array([0.8, 1.0, 1.15], np.float32))
+    bits = Image.new('RGBA', (w, h)); d = ImageDraw.Draw(bits)
+    for _ in range(h * w // 2600):
+        x, z, r = rng.uniform(4, w - 4), rng.uniform(4, h - 4), rng.uniform(0.8, 2.4); t = rng.uniform(0, 2 * np.pi); kind = rng.uniform()
+        if kind < 0.62: d.ellipse((x - r, z - r * .8, x + r, z + r * .8), fill=tuple(int(v) for v in np.array([232, 220, 200]) * rng.uniform(.8, 1.05)) + (210,))
+        elif kind < 0.9: d.ellipse((x - r, z - r * .7, x + r, z + r * .7), fill=(92, 78, 62, 170))
+        else: d.line([(x + np.cos(t + k * .5) * k * r * 1.6, z + np.sin(t + k * .4) * k * r * 1.6) for k in range(4)], fill=(74, 70, 38, 190), width=2)
+    bits = np.asarray(bits, np.float32) / 255; a = bits[..., 3:]
+    return new * (1 - a) + bits[..., :3] * a
+
+def bluff(base, rng, wrap):
+    """Sandstone in layers under a mat of grass. Returns its color and height."""
+    h, w = base.shape[:2]
+    green = np.clip((base[..., 1] - base[..., 0]) * 14 + 0.6, 0, 1)
+    bend = fbm(rng, h, w, 3, 4) * 0.055
+    y = np.arange(h)[:, None] / h + bend
+    height = np.zeros((h, w), np.float32); tone = height.copy()
+    for layers, gain in ((7, 1.0), (19, 0.5), (47, 0.22)):
+        at = y * layers; k = np.floor(at).astype(int) % 64; f = at % 1
+        out = rng.uniform(0, 1, 64)[k]; edge = np.clip(np.minimum(f, 1 - f) / 0.12, 0, 1)
+        height += gain * (0.7 * out * edge + 0.3 * edge); tone += gain * 0.10 * rng.normal(0, 1, 64)[k]
+    first, second, which = cells(rng, h, w, 9, 6, 0.6, 0.5)
+    crack = np.clip(1 - (second - first) / 0.05, 0, 1) * np.clip(0.2 + 1.8 * fbm(rng, h, w, 5, 3), 0, 1)
+    height = height + 0.55 * fbm(rng, h, w, 12, 5, sy=1.6, gain=0.6) - 0.8 * crack
+    height = blur(height.astype(np.float32), 0.8, wrap)
+    wash = np.clip(fbm(rng, h, w, 4, 4, sy=0.3, sx=4), 0, 1)
+    grains = noise(rng, h, w, h / 2, w / 2)
+    broad = blur(base, 12, wrap)
+    rock = broad * (1 + 0.36 * relief(height, wrap, 5.0) + tone - 0.40 * crack - 0.16 * wash + 0.07 * grains)[..., None]
+    grass = strokes(base, rng, wrap, h * w // 22, 24, 1.6, 1.5708, 0.45, 0.30)
+    shade = np.clip(blur(green, 7, wrap) - green, 0, 1)[..., None]  # The mat hangs over.
+    new = keep_tone(rock, base, wrap, 24) * (1 - 0.75 * shade) * (1 - green[..., None]) + grass * green[..., None]
+    height = (height - height.min()) / max(float(np.ptp(height)), 1e-3)
+    return new, np.clip(0.15 + 0.7 * height * (1 - green) + 0.6 * green, 0, 1)
+
 def heights(kind, base, rng, wrap):
     """Relief of a painted surface, 0 to 1: what stands out and what is sunken."""
     l = lum(base); h, w = l.shape; soft = blur(l, 2.5, wrap)
@@ -510,6 +561,10 @@ def paint(kind, a, rng, light_joints=False):
     if kind == 'hedge':
         new, cover = hedge(base, alpha[..., 0], rng, wrap)
         return np.concatenate([np.clip(new, 0, 1), cover[..., None]], -1).astype(np.float32)
+    if kind == 'beach': return np.concatenate([np.clip(beach(base, rng, wrap), 0, 1), alpha], -1).astype(np.float32)
+    if kind == 'bluff':
+        new, shape = bluff(base, rng, wrap)
+        return np.concatenate([np.clip(new, 0, 1), 0.5 + 0.5 * shape[..., None]], -1).astype(np.float32)
     if kind in ('cliff', 'moss'): return np.concatenate([cliff(base, rng, wrap, kind == 'moss'), alpha], -1).astype(np.float32)
     if kind == 'grass':
         new = keep_tone(strokes(base, rng, wrap, area // 26, 20, 1.5, 0.0, 0.42, 0.24), base, wrap, 9)
@@ -575,11 +630,11 @@ def paint(kind, a, rng, light_joints=False):
         alpha = ((0.6 + 0.4 * shape) if kind in ('metal', 'hull') else (0.5 + 0.5 * shape))[..., None]
     return np.concatenate([np.clip(new, 0, 1), alpha], -1)
 
-RELIEF = ('metal', 'hull', 'pipes', 'rock', 'concrete', 'wood_x', 'wood_y')
+RELIEF = ('metal', 'hull', 'pipes', 'rock', 'concrete', 'wood_x', 'wood_y', 'bluff')
 # Alphas no other texture has in its smallest level: shiny and dull. See Wr64Relief.hlsli.
 RELIEF_MARK, RELIEF_DULL = 0.7321, 182 / 255
 # No height, but close up the shader continues their grain.
-GROUND, GROUND_MARK = ('sand', 'ground', 'snow', 'ice', 'grass'), 190
+GROUND, GROUND_MARK = ('sand', 'beach', 'ground', 'snow', 'ice', 'grass'), 190
 # Walls whose joints are lighter than their stones.
 LIGHT_JOINTS = ('dde6b70aa538ff59', 'f90d0bdcbe7cd648')
 

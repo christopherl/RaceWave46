@@ -5982,6 +5982,12 @@ namespace RT64 {
                         rt->params.capCells[size_t(z) * Window + x] = uint8_t(ocean.at((float(ox + x) + 0.5f) * 64.0f, (float(oz + z) + 0.5f) * 64.0f));
                     rt->params.capMap = { float(ox), float(oz), 1.0f / 64.0f, 1.0f };
                 }
+                rt->params.lamps = {};
+                if (rt->prepared && float(rt->params.waterWind.z) > 0.0f) {
+                    constexpr float Ahead = 900.0f;
+                    if (const auto lamps = wr64Lamps.get())
+                        rt->params.lamps = wr64NearestLamps(*lamps, float(rt->params.camera.x) + rt->foamForward[0] * Ahead, float(rt->params.camera.z) + rt->foamForward[1] * Ahead);
+                }
                 if (rt->prepared) {
                     void *bytes = rt->paramsBuffer->map();
                     rt->prepared = bytes != nullptr;

@@ -1,6 +1,7 @@
 #include "recomp.h"
 #include "wr64_sunny_detail.hpp"
 #include "wr64_sunny_actors.h"
+#include "wr64_scenery_detail.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -11,6 +12,9 @@
 #include <iostream>
 #include <iterator>
 #include <vector>
+
+// Linked with wr64_sunny_detail.cpp, which reports loaded courses.
+void wr64::scenery_detail::course_loaded(uint8_t*) {}
 
 extern "C" {
 void func_80069594(uint8_t*, recomp_context*);
@@ -162,6 +166,22 @@ void testCoursesAndBudget(){
         require(ram==before&&std::memcmp(&ctx,&saved,sizeof(ctx))==0,"rejected course changed state");
     }
 }
+// Mist over the water goes first, wherever the pass goes on from there.
+void testMistFirst(){
+    for(const uint32_t pool:{Pool,Pool+PoolBytes}){
+        ++cases;auto ram=initial();auto* rdram=ram.data();put(rdram,0x801518B8,pool);
+        const uint32_t start=pool+0x100;recomp_context ctx;setup(ctx,start);
+        wr64::scenery_detail::overWater=0x80900040;
+        wr64_sunny_actor_shadows(rdram,&ctx);
+        require(uint32_t(ctx.r4)==start+32,"the pass must continue behind the mist");
+        const uint32_t expected[]{0x00525464,0x10000064,0x6400002C,1,0x06000000,0x80900040,0x6400002C,0};
+        for(uint32_t i=0;i<8;++i)require(get(rdram,start+i*4)==expected[i],"extended memory must be on for the mist alone");
+        setup(ctx,pool+0x6000-0x800-24);auto before=ram;
+        wr64_sunny_actor_shadows(rdram,&ctx);
+        require(uint32_t(ctx.r4)==pool+0x6000-0x800-24&&ram==before,"no mist without room for it");
+        wr64::scenery_detail::overWater=0;
+    }
+}
 }
 extern "C" {
 void* wr64_test_address(uint8_t* rdram,uint64_t address,unsigned size,const char* file,int line){
@@ -176,7 +196,7 @@ void do_break(uint32_t){require(false,"native break");}
 int main(int argc,char** argv){
     require(argc==2,"pass private USA Rev1 ROM");std::ifstream input(argv[1],std::ios::binary);
     require(bool(input),"open private ROM");rom.assign(std::istreambuf_iterator<char>(input),{});
-    testMaterial();testBothViews();testSkipAndFallback();testCoursesAndBudget();
+    testMaterial();testBothViews();testSkipAndFallback();testCoursesAndBudget();testMistFirst();
     std::cout<<"PASS "<<cases<<" native actor-shadow cases, "<<checks<<" assertions, "<<accesses
         <<" checked native accesses; eight native VS courses, Drake exclusion, both views/pools, all selected racer pairs, FR0/FR1, pose/water height/material, exact tail budget, fallback, and render-only memory writes. No game or GUI launched.\n";
 }
