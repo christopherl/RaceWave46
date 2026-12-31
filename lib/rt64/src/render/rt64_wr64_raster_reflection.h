@@ -2,6 +2,7 @@
 #include "common/rt64_plume.h"
 #include "common/rt64_wr64_rt_startup.h"
 #include "rt64_render_worker.h"
+#include "rt64_shader_common.h"
 
 namespace RT64 {
     struct alignas(16) Wr64RasterReflectionParams {
@@ -21,7 +22,7 @@ namespace RT64 {
             const RenderMultisampling &samples, bool hdr, bool async = true,
             Wr64RasterReflectionSkyMode sky = Wr64RasterReflectionSkyMode::SkyOff, bool rasterShadows = false);
         const RenderPipeline *capture(bool nativeCulling);
-        const RenderPipeline *get(bool compare, bool write, bool coverageAdd);
+        const RenderPipeline *get(bool compare, bool write, bool coverageAdd, const ShaderDescription *material = nullptr); // Its own program once it is ready.
         Wr64RTPrewarmStatus prewarm();
         void waitForPending();
         void reset(); // Caller must ensure GPU/layout users are idle.

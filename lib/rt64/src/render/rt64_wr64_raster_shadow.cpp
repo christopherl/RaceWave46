@@ -1,5 +1,6 @@
 #include "rt64_wr64_raster_shadow.h"
 #include "rt64_raster_shader.h"
+#include "rt64_wr64_special_shader.h"
 #include "common/rt64_wr64_async_cache.h"
 #include "common/rt64_wr64_rt_diagnostics.h"
 #include <chrono>
@@ -11,6 +12,8 @@
 #include "shaders/Wr64RasterShadowCapturePS.hlsl.dxil.h"
 #include "shaders/Wr64RasterShadowWorldPS.hlsl.dxil.h"
 #include "shaders/Wr64RasterShadowWorldPSMS.hlsl.dxil.h"
+#include "shaders/Wr64RasterShadowWorldLibrary.hlsl.dxil.h"
+#include "shaders/Wr64WorldCutoutDepthLibrary.hlsl.dxil.h"
 #include "shaders/Wr64WorldCutoutDepthPS.hlsl.dxil.h"
 #include "shaders/Wr64WorldCutoutDepthPSMS.hlsl.dxil.h"
 #include "shaders/Wr64WorldShadowVS.hlsl.dxil.h"
@@ -32,7 +35,7 @@
 
 namespace RT64 {
     class Wr64RasterShadowPipelineCache {
-        static constexpr size_t MaxConfigurations = 32, KeysPerConfiguration = 81;
+        static constexpr size_t MaxConfigurations = 32, GeneralKeys = 81, SpecialKeys = 128, KeysPerConfiguration = GeneralKeys + SpecialKeys;
         static constexpr uint32_t CaptureKey = 72, DepthKey = 73; // Depth: with and without culling, near clip and holes.
         struct Configuration {
             size_t slot = 0;
@@ -41,6 +44,7 @@ namespace RT64 {
             RenderMultisampling samples{};
             Wr64RasterShadowWaterMode mode = Wr64RasterShadowWaterMode::Native;
             bool hdr = false, attempted = false;
+            Wr64SpecialSlots<SpecialKeys> special;
             std::unique_ptr<RenderShader> waterVS, waterGS, waterPS, worldVS, worldPS, cutoutPS, captureVS, capturePS;
         };
         struct Result { std::unique_ptr<RenderPipeline> pipeline; };
@@ -95,15 +99,26 @@ namespace RT64 {
             }
             return c.waterVS && c.waterGS && c.waterPS && c.worldVS && c.worldPS && c.cutoutPS && c.captureVS && c.capturePS;
         }
-        const Result *request(uint32_t variant) {
-            if (!selected_ || variant >= KeysPerConfiguration) return nullptr;
+        // With a material, variant is the general one it takes the place of in slot key.
+        const Result *request(uint32_t variant, uint32_t key = UINT32_MAX, const ShaderDescription *material = nullptr) {
+            if (!selected_ || variant >= GeneralKeys) return nullptr;
             auto c = selected_;
-            return builds_.get(c->slot * KeysPerConfiguration + variant, [c, variant] {
+            const bool special = material != nullptr;
+            const ShaderDescription desc = special ? *material : ShaderDescription{};
+            return builds_.get(c->slot * KeysPerConfiguration + (special ? key : variant), [c, variant, special, desc] {
                 const auto begin = std::chrono::steady_clock::now();
                 std::unique_ptr<Result> result;
                 try {
                     if (shaders(*c)) {
                         result = std::make_unique<Result>();
+                        std::unique_ptr<RenderShader> own;
+#ifdef _WIN32
+                        if (special) {
+                            own = variant >= DepthKey ? wr64SpecialPixelShader(c->device, Wr64SpecialKind::WorldDepth, Wr64WorldCutoutDepthLibraryBlobDXIL, sizeof(Wr64WorldCutoutDepthLibraryBlobDXIL), desc) :
+                                wr64SpecialPixelShader(c->device, Wr64SpecialKind::World, Wr64RasterShadowWorldLibraryBlobDXIL, sizeof(Wr64RasterShadowWorldLibraryBlobDXIL), desc);
+                            if (!own) throw std::runtime_error("No program for this material.");
+                        }
+#endif
                         if (variant == CaptureKey) {
                             // Match native stream slots while projecting positions from t27.
                             static const RenderInputSlot slots[] = {
@@ -132,7 +147,7 @@ namespace RT64 {
                             p.device = c->device; p.pipelineLayout = c->layout;
                             p.vertexShader = c->worldVS.get();
                             p.zCmp = p.zUpd = p.depthOnly = true;
-                            if (((variant - DepthKey) & 4) != 0) p.pixelShader = c->cutoutPS.get();
+                            if (((variant - DepthKey) & 4) != 0) p.pixelShader = own ? own.get() : c->cutoutPS.get();
                             p.culling = ((variant - DepthKey) & 1) != 0;
                             p.NoN = ((variant - DepthKey) & 2) != 0;
                             p.usesHDR = c->hdr; p.multisampling = c->samples;
@@ -145,7 +160,7 @@ namespace RT64 {
                             PipelineCreation p{};
                             p.device = c->device; p.pipelineLayout = c->layout;
                             p.vertexShader = world ? c->worldVS.get() : c->waterVS.get();
-                            p.pixelShader = world ? c->worldPS.get() : c->waterPS.get();
+                            p.pixelShader = own ? own.get() : world ? c->worldPS.get() : c->waterPS.get();
                             p.geometryShader = world ? nullptr : c->waterGS.get();
                             p.zCmp = (flags & 1) != 0; p.zUpd = (flags & 2) != 0; p.cvgAdd = (flags & 4) != 0;
                             p.culling = world && (flags & 8) != 0;
@@ -167,7 +182,7 @@ namespace RT64 {
                     unsigned(c->mode), unsigned(c->samples.sampleCount), unsigned(c->hdr), variant, unsigned(bool(result)), static_cast<long long>(elapsed));
                 wr64RTDiagnostic("raster-shadow-pso", details);
                 return result;
-            }, !async_);
+            }, !async_ && !special);
         }
     public:
         bool prepare(RenderDevice *device, const RenderPipelineLayout *layout, const RenderMultisampling &samples,
@@ -203,6 +218,14 @@ namespace RT64 {
         const RenderPipeline *get(uint32_t key) {
             const auto *result = request(key); return result ? result->pipeline.get() : nullptr;
         }
+        const RenderPipeline *special(uint32_t variant, const ShaderDescription &material) {
+            // Resolved samples need another library; no one plays with them here.
+            if (!selected_ || selected_->samples.sampleCount > 1) return nullptr;
+            const uint32_t slot = selected_->special.find(material, variant);
+            if (slot == UINT32_MAX) return nullptr;
+            const auto *result = request(variant, GeneralKeys + slot, &material);
+            return result ? result->pipeline.get() : nullptr;
+        }
         const RenderPipeline *water(Wr64RasterShadowWaterMode mode, uint32_t key) {
             return selected_ && selected_->mode == mode && key < 8 ? get(key) : nullptr;
         }
@@ -210,7 +233,7 @@ namespace RT64 {
             if (!selected_) return Wr64RTPrewarmStatus::Failed;
             const bool previous = async_; async_ = true;
             bool pending = false, failed = false;
-            for (uint32_t key = 0; key < KeysPerConfiguration; ++key) {
+            for (uint32_t key = 0; key < GeneralKeys; ++key) {
                 request(key);
                 const auto state = builds_.state(selected_->slot * KeysPerConfiguration + key);
                 failed |= state == decltype(builds_)::State::Failed;
@@ -236,12 +259,18 @@ namespace RT64 {
     const RenderPipeline *Wr64RasterShadowPipelines::nativeWater(bool compare, bool write, bool coverage) {
         return getWater(Wr64RasterShadowWaterMode::Native, compare, write, coverage);
     }
-    const RenderPipeline *Wr64RasterShadowPipelines::world(bool compare, bool write, bool coverage, bool culling, bool NoN, bool alphaBlend) {
-        return cache_->get(8 + (uint32_t(compare) | (uint32_t(write) << 1) | (uint32_t(coverage) << 2) |
-            (uint32_t(culling) << 3) | (uint32_t(NoN) << 4) | (uint32_t(alphaBlend) << 5)));
+    const RenderPipeline *Wr64RasterShadowPipelines::world(bool compare, bool write, bool coverage, bool culling, bool NoN, bool alphaBlend,
+        const ShaderDescription *material) {
+        const uint32_t variant = 8 + (uint32_t(compare) | (uint32_t(write) << 1) | (uint32_t(coverage) << 2) |
+            (uint32_t(culling) << 3) | (uint32_t(NoN) << 4) | (uint32_t(alphaBlend) << 5));
+        const RenderPipeline *own = material ? cache_->special(variant, *material) : nullptr;
+        return own ? own : cache_->get(variant);
     }
-    const RenderPipeline *Wr64RasterShadowPipelines::worldDepth(bool culling, bool NoN, bool holes) {
-        return cache_->get(73 + (uint32_t(culling) | (uint32_t(NoN) << 1) | (uint32_t(holes) << 2)));
+    const RenderPipeline *Wr64RasterShadowPipelines::worldDepth(bool culling, bool NoN, bool holes,
+        const ShaderDescription *material) {
+        const uint32_t variant = 73 + (uint32_t(culling) | (uint32_t(NoN) << 1) | (uint32_t(holes) << 2));
+        const RenderPipeline *own = holes && material ? cache_->special(variant, *material) : nullptr;
+        return own ? own : cache_->get(variant);
     }
     Wr64RTPrewarmStatus Wr64RasterShadowPipelines::prewarm() { return cache_->prewarm(); }
     void Wr64RasterShadowPipelines::waitForPending() { cache_->waitForPending(); }

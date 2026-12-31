@@ -3,6 +3,7 @@
 #include "common/rt64_plume.h"
 #include "common/rt64_wr64_rt_startup.h"
 #include "rt64_render_worker.h"
+#include "rt64_shader_common.h"
 
 namespace RT64 {
     struct alignas(16) Wr64RasterShadowParams {
@@ -29,8 +30,8 @@ namespace RT64 {
         const RenderPipeline *getWater(Wr64RasterShadowWaterMode mode, bool compare, bool write, bool coverageAdd);
         const RenderPipeline *nativeWater(bool compare, bool write, bool coverageAdd);
         const RenderPipeline *world(bool compare, bool write, bool coverageAdd,
-            bool culling, bool NoN, bool alphaBlend);
-        const RenderPipeline *worldDepth(bool culling, bool NoN, bool holes); // Depth only, ahead of world().
+            bool culling, bool NoN, bool alphaBlend, const ShaderDescription *material = nullptr); // Its own program once it is ready.
+        const RenderPipeline *worldDepth(bool culling, bool NoN, bool holes, const ShaderDescription *material = nullptr); // Depth only, ahead of world().
         Wr64RTPrewarmStatus prewarm();
         void waitForPending();
         void reset(); // GPU users and the old pipeline layout must be idle.

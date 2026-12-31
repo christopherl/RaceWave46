@@ -338,6 +338,7 @@ set (SOURCES
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_volume_clouds.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_glow.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_gloss.cpp"
+    "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_special_shader.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_shafts.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_raster_reflection.cpp"
     "${PROJECT_SOURCE_DIR}/src/render/rt64_wr64_water_depth.cpp"
@@ -582,6 +583,10 @@ if (WIN32)
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWaterPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWaterPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64RasterShadowWaterPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWorldPS.hlsl" "${DXC_PS_OPTS}")
+    # Discard only becomes valid once linked into a pixel shader; the linker checks that.
+    build_library_shader(rt64 "src/shaders/Wr64RasterShadowWorldPS.hlsl" "src/shaders/Wr64RasterShadowWorldLibrary.hlsl" "-Vd")
+    build_library_shader(rt64 "src/shaders/Wr64WorldCutoutDepthPS.hlsl" "src/shaders/Wr64WorldCutoutDepthLibrary.hlsl" "-Vd")
+    build_library_shader(rt64 "src/shaders/Wr64RasterReflectionWaterPS.hlsl" "src/shaders/Wr64RasterReflectionWaterSkyShadowLibrary.hlsl" "-D WR64_PLANAR_CACHED_SKY" "-D WR64_RASTER_SHADOWS" "-Vd")
     build_shader_dxil(rt64 "src/shaders/Wr64WorldCutoutDepthPS.hlsl" "${DXC_PS_OPTS}")
     build_shader_dxil(rt64 "src/shaders/Wr64WorldCutoutDepthPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64WorldCutoutDepthPSMS.hlsl" "-D MULTISAMPLING")
     build_shader_dxil(rt64 "src/shaders/Wr64RasterShadowWorldPS.hlsl" "${DXC_PS_OPTS}" "src/shaders/Wr64RasterShadowWorldPSMS.hlsl" "-D MULTISAMPLING")

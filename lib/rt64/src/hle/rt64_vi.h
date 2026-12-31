@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "common/rt64_wr64_native_rate.h"
 #include <array>
 #include <stddef.h>
 #include <stdint.h>
@@ -178,10 +179,10 @@ namespace RT64 {
         std::array<Present, HistoryCapacity> history;
 
         // Deliberately still three, and deliberately not sharing the rule above.
-        // logicalRateFromFactors derives the game's native rate by requiring all
-        // three entries to agree, so this array measures a run of consecutive
-        // pushes and a distinct-value rule would destroy its meaning.
+        // logicalRateFromFactors derives the game's native rate from a run of
+        // consecutive pushes; a distinct-value rule would destroy its meaning.
         std::array<uint32_t, 3> factors;
+        Wr64NativeRate nativeRate;
         int factorCursor;
 
         VIHistory();

@@ -1,9 +1,16 @@
 // Planar scenery capture combined with independently selected sky and shadows.
 // Only the optional RT-sky variant declares a ray scene.
+#ifdef LIBRARY // Linked with the values of one material, see rt64_wr64_special_shader.h.
+#define WR64_SURFACE
+#else
 #define DYNAMIC_RENDER_PARAMS
+#endif
 #define PSMain Wr64ReflectionUnusedPSMain
 #include "RasterPS.hlsl"
 #undef PSMain
+#ifdef LIBRARY
+RenderParams getRenderParams();
+#endif
 #include "Wr64WaterParams.hlsli"
 #include "Wr64RasterReflectionSample.hlsli"
 #ifdef WR64_RASTER_SHADOWS
@@ -77,6 +84,13 @@ void wr64WaterPixel(float4 position, float2 uv, float4 smoothColor, float4 flatC
     // pixelColor.a remains native coverage, not reflected opacity.
 }
 
+#ifdef LIBRARY
+export void Wr64Surface(float4 position, float2 uv, float4 smoothColor, float4 flatColor, float3 worldPosition,
+    float4 surfaceNormalCrest, bool frontFace, out float4 pixelColor, out float4 pixelAlpha) {
+    wr64WaterPixel(position, uv, smoothColor, flatColor, worldPosition, surfaceNormalCrest, frontFace, pixelColor, pixelAlpha);
+    pixelAlpha.a *= wr64WaterEdge(position, worldPosition);
+}
+#else
 void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
     float3 worldPosition : TEXCOORD1, float4 surfaceNormalCrest : TEXCOORD2,
@@ -86,3 +100,4 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
     wr64WaterPixel(position, uv, smoothColor, flatColor, worldPosition, surfaceNormalCrest, frontFace, pixelColor, pixelAlpha);
     pixelAlpha.a *= wr64WaterEdge(position, worldPosition);
 }
+#endif

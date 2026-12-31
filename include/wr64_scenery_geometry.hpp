@@ -23,6 +23,19 @@ struct Grove { std::vector<Quad> quads; Point low{}, high{}; };
 // wr64_tree_texture.hpp: a bunch of leaves and, beside it, bark.
 std::vector<Grove> plant(const std::vector<Edge>& walls, const std::vector<Ground>& ground);
 
+// Bushes and small trees that break the bare, straight outline of a hill: close
+// together along its ridges, scattered on its slopes. Same texture as the trees.
+struct Growth {
+    float ridge, slope; // Distance between plants there.
+    float low, high;    // Size of a bush.
+    float floor;        // Nothing grows below this height.
+    float trees;        // Share of trees on a ridge.
+    Point tint;
+};
+std::vector<Grove> overgrow(const std::vector<Ground>& hills, const Growth& growth);
+// Low bushes around the foot of a palm, only where the ground is level with it.
+void surround(Point foot, const std::vector<Ground>& ground, Point tint, std::vector<Quad>& out);
+
 // A palm in place of the crossed pictures the game draws: a curved trunk and
 // single fronds. Its texture is wr64_palm_texture.hpp.
 struct Palm { Point foot{}, crown{}; float size = 0; };

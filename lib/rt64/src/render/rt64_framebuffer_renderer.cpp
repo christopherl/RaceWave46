@@ -6011,7 +6011,7 @@ namespace RT64 {
                         const bool compare = om.zCmp() && om.zMode() != ZMODE_DEC;
                         const bool coverageAdd = om.cvgDst() == CVG_DST_WRAP || om.cvgDst() == CVG_DST_SAVE;
                         const auto *pipeline = rt->rasterReflections
-                            ? wr64RasterReflectionPipelines.get(compare, writeDepth, coverageAdd)
+                            ? wr64RasterReflectionPipelines.get(compare, writeDepth, coverageAdd, &triangles.shaderDesc)
                             : rt->rasterShadows
                             ? wr64RasterShadowPipelines.getWater(shadowWaterMode, compare, writeDepth, coverageAdd)
                             : (rt->rasterSky || rt->raySkyOnly || rt->waterDetailOnly)
@@ -6039,7 +6039,7 @@ namespace RT64 {
                                 om.zCmp() && om.zMode() != ZMODE_DEC, om.zUpd(),
                                 om.cvgDst() == CVG_DST_WRAP || om.cvgDst() == CVG_DST_SAVE,
                                 triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN,
-                                interop::Blender::usesAlphaBlend(om)) : wr64RTWorldShadowPipelines.get(
+                                interop::Blender::usesAlphaBlend(om), &triangles.shaderDesc) : wr64RTWorldShadowPipelines.get(
                                 om.zCmp() && om.zMode() != ZMODE_DEC, om.zUpd(),
                                 om.cvgDst() == CVG_DST_WRAP || om.cvgDst() == CVG_DST_SAVE,
                                 triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN,
@@ -6052,7 +6052,7 @@ namespace RT64 {
                                 if (rt->rasterShadows && om.zCmp() && om.zUpd() && om.zMode() == ZMODE_OPA && !interop::Blender::usesAlphaBlend(om) &&
                                     !triangles.vertexTestZ && wr64RTClassifyMaterial(om.L) != Wr64RTMaterial::Rejected) {
                                     const bool holes = wr64RTClassifyMaterial(om.L) == Wr64RTMaterial::Cutout;
-                                    if (const auto *depth = wr64RasterShadowPipelines.worldDepth(triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN, holes))
+                                    if (const auto *depth = wr64RasterShadowPipelines.worldDepth(triangles.shaderDesc.flags.culling, triangles.shaderDesc.flags.NoN, holes, &triangles.shaderDesc))
                                         rt->worldDepthDraws.push_back({ i, depth });
                                 }
                                 rt->aoOnlySelected += std::binary_search(rt->aoOnlyDraws.begin(), rt->aoOnlyDraws.end(), i);

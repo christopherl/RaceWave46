@@ -148,9 +148,31 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
         const float2 textureUV = gpuTileFlagHighRes(gpuTile.flags) ? vertexUV : lowResUV;
         texVal0 = sampleTexture(otherMode, rp.flags, textureUV, ddxVertexUV, ddyVertexUV, rdpTile, gpuTile, false,
             instanceRDPParams[instanceIndex].wr64UiFilter);
+#ifndef WR64_SURFACE
+        [branch] if (instanceRDPParams[instanceIndex].wr64SkyU == WR64_SKY_BACKDROP) {
+            // The gradient has 32 levels per color, and each color changes in a
+            // row of its own: bands. Average along it, but not across an edge.
+            const float row = 1.7f / (rdpTile.shiftt * (otherMode.textPersp() == G_TP_PERSP ? 1.0f : 0.5f));
+            float4 sum = texVal0;
+            float weight = 1.0f;
+            [loop] for (int k = -2; k <= 2; ++k) {
+                if (k == 0) continue;
+                const float4 other = sampleTexture(otherMode, rp.flags, textureUV + float2(0.0f, k * row), ddxVertexUV, ddyVertexUV, rdpTile, gpuTile, false);
+                const float3 apart = abs(other.rgb - texVal0.rgb);
+                const float w = exp(-0.40f * k * k) * saturate(2.0f - 6.0f * max(apart.r, max(apart.g, apart.b)));
+                sum += other * w;
+                weight += w;
+            }
+            texVal0 = sum / weight;
+        }
+#endif
     }
     
+#ifdef WR64_SURFACE
+    const float skyU = 0.0f; // Never sky or spray.
+#else
     const float skyU = instanceRDPParams[instanceIndex].wr64SkyU;
+#endif
     // Clouds with depth replace the flat layer. The storm's are part of the
     // backdrop; others keep their place in front of the sun.
     const bool volumeLayer = skyU != 0.0f && skyU > WR64_SKY_BACKDROP && FbParams.wr64CloudShown > 0.0f;
@@ -197,12 +219,14 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
     ccInputs.K4 = (instanceRDPParams[instanceIndex].convertK[4] / 255.0f);
     ccInputs.K5 = (instanceRDPParams[instanceIndex].convertK[5] / 255.0f);
     colorCombiner.run(ccInputs, combinerColor, alphaCompareValue);
+#ifndef WR64_SURFACE
     [branch] if (instanceRDPParams[instanceIndex].wr64Spray > 0.0f)
         wr64Spray(instanceRDPParams[instanceIndex].wr64Spray, vertexUV, vertexPosition.xy, shadeColor.a,
             max(length(ddxVertexUV), length(ddyVertexUV)), combinerColor);
     [branch] if (gConstants.padding.z == WR64_SOFT_SPRAY_TAG)
         combinerColor.a *= wr64SpraySoft(vertexPosition, sampleBackgroundDepth(int2(vertexPosition.xy), 1U << renderFlagSampleCount(rp.flags)),
             instanceRDPParams[instanceIndex].wr64SkyU, instanceRDPParams[instanceIndex].wr64SkyV);
+#endif
 
     // The Dolphin disk's native combiner ignores primitive alpha. Fade the
     // combined alpha instead, before its existing alpha compare and blender.

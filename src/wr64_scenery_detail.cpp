@@ -168,6 +168,34 @@ void lead(uint8_t* rdram, uint32_t from, uint32_t to) {
     put(rdram, from, {0xB8000000u, 0});
 }
 
+// Hills with nothing but a picture of green on them.
+struct Hill { uint32_t course, texture; Growth growth; };
+constexpr std::array Hills = {
+    Hill{0, 0x0D0175B0, {100, 300, 62, 118, 90, 0.16f, {0.78f, 1.38f, 0.95f}}}, Hill{0, 0x0D0185B0, {85, 230, 40, 78, 90, 0.0f, {0.78f, 1.38f, 0.95f}}},
+    Hill{1, 0x0E013000, {115, 340, 80, 150, 210, 0.22f, {1.50f, 1.75f, 0.62f}}},
+    Hill{4, 0x0E001800, {95, 420, 48, 92, 70, 0.05f, {1.0f, 1.0f, 0.9f}}}, Hill{4, 0x0E000800, {120, 100000, 40, 80, 90, 0.0f, {1.0f, 1.0f, 0.9f}}},
+};
+std::vector<Grove> wild(uint8_t* rdram, uint32_t course, uint32_t bank) {
+    std::vector<Grove> all;
+    const uint32_t bytes = word(rdram, SceneryBytes + course * 4);
+    if (bytes < 8 || bytes > 0x40000u) return all;
+    for (const Hill& hill : Hills) {
+        if (hill.course != course) continue;
+        std::vector<Ground> ground;
+        std::vector<uint32_t> done;
+        for (uint32_t table : SceneryRoots) {
+            const uint32_t root = word(rdram, table + course * 4);
+            if ((root >> 24) != 0x0D || std::find(done.begin(), done.end(), root) != done.end()) continue;
+            done.push_back(root);
+            if (!walk(rdram, bank, bytes, root & 0xFFFFFF, [&](uint32_t texture, const std::array<Corner, 3>& t) {
+                if (texture == hill.texture) ground.push_back({Point{t[0].x, t[0].y, t[0].z}, Point{t[1].x, t[1].y, t[1].z}, Point{t[2].x, t[2].y, t[2].z}});
+            })) return {};
+        }
+        for (Grove& grove : overgrow(ground, hill.growth)) all.push_back(std::move(grove));
+    }
+    return all;
+}
+
 void drakeLake(uint8_t* rdram, uint32_t bank) {
     // Any other bank, such as the reduced one for two players, stays native.
     for (uint32_t i = 0; i < WoodLists.size(); ++i)
@@ -187,10 +215,11 @@ void drakeLake(uint8_t* rdram, uint32_t bank) {
         ground.push_back({Point{t[0].x, t[0].y, t[0].z}, Point{t[1].x, t[1].y, t[1].z}, Point{t[2].x, t[2].y, t[2].z}});
     })) return;
 
-    const std::vector<Grove> groves = plant(walls, ground);
+    std::vector<Grove> groves = plant(walls, ground);
+    if (groves.empty()) return;
+    for (Grove& grove : wild(rdram, 4, bank)) groves.push_back(std::move(grove));
     size_t bytes = 4096 + TreeTexels.size() * 2;
     for (const Grove& grove : groves) bytes += modelBytes(grove.quads.size());
-    if (groves.empty()) return;
     uint32_t cursor = room(rdram, bytes);
     if (!cursor) return;
 
@@ -363,7 +392,7 @@ void clearPalms(uint8_t* rdram, uint32_t bank, uint32_t course, uint32_t offset,
 void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
     const uint32_t bytes = word(rdram, SceneryBytes + course * 4);
     if (bytes < 8 || bytes > 0x40000u) return;
-    std::vector<Ground> triangles;
+    std::vector<Ground> triangles, ground;
     std::vector<uint32_t> roots;
     uint32_t home = 0; // The list with the crowns; the last such call in it.
     size_t after = 0;
@@ -376,7 +405,7 @@ void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
         if (start + 8 <= bytes && word(rdram, bank + start) == 0x00525464u) continue;
         if (!walk(rdram, bank, bytes, start, [&](uint32_t texture, const std::array<Corner, 3>& t) {
             const PalmPicture* picture = palmPicture(course, texture);
-            if (!picture) return;
+            if (!picture) { ground.push_back({Point{t[0].x, t[0].y, t[0].z}, Point{t[1].x, t[1].y, t[1].z}, Point{t[2].x, t[2].y, t[2].z}}); return; }
             any = true;
             if (picture->crown) home = start;
             triangles.push_back({Point{t[0].x, t[0].y, t[0].z}, Point{t[1].x, t[1].y, t[1].z}, Point{t[2].x, t[2].y, t[2].z}});
@@ -408,10 +437,21 @@ void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
         needed += modelBytes(models.back().size()) + 8;
     }
     if (models.empty()) return;
+    std::vector<Grove> bushes = wild(rdram, course, bank);
+    for (const Palm& palm : found) {
+        Grove grove;
+        surround(palm.foot, ground, course < 2 ? Point{1.0f, 1.45f, 0.75f} : Point{0.95f, 1.15f, 0.80f}, grove.quads);
+        if (!grove.quads.empty()) bushes.push_back(std::move(grove));
+    }
+    if (!bushes.empty()) needed += TreeTexels.size() * 2 + 128;
+    for (const Grove& grove : bushes) needed += modelBytes(grove.quads.size()) + 8;
     uint32_t cursor = room(rdram, needed);
     if (!cursor) return;
     std::vector<uint32_t> lists;
     for (const auto& quads : models) lists.push_back(model(rdram, cursor, quads));
+    std::vector<uint32_t> green;
+    for (const Grove& grove : bushes) green.push_back(model(rdram, cursor, grove.quads));
+    const uint32_t leaves = bushes.empty() ? 0 : writePicture(rdram, cursor);
     const uint32_t picture = writePicture(rdram, cursor, PalmTexels), root = cursor;
     // These courses light their palms; the models bring their own light.
     const bool lit = course == 2 || course == 7;
@@ -421,6 +461,8 @@ void palms(uint8_t* rdram, uint32_t course, uint32_t bank) {
         if (lit) put(rdram, cursor, {0xB6000000u, 0x00020000u});
         usePicture(rdram, cursor, picture);
         for (uint32_t list : lists) put(rdram, cursor, {0x06000000u, list});
+        if (leaves) usePicture(rdram, cursor, leaves);
+        for (uint32_t list : green) put(rdram, cursor, {0x06000000u, list});
         if (lit) put(rdram, cursor, {0xB7000000u, 0x00020000u});
     }
     put(rdram, cursor, {0xB8000000u, 0});

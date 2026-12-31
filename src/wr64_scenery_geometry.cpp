@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace wr64::scenery_geometry {
 namespace {
@@ -59,13 +60,13 @@ Vertex vertex(Point p, float u, float v, Point tint, float light) {
 // The texture: leaves up to texel 46, bark behind.
 constexpr float LeafLeft = 0.5f, LeafRight = 45.0f, BarkLeft = 47.5f, BarkRight = 63.0f, Bottom = 31.5f;
 
-void tree(Grove& grove, Point foot, float size, Dice& dice) {
+void tree(Grove& grove, Point foot, float size, Dice& dice, Point tint = {1, 1, 1}) {
     const float trunk = size * dice.between(0.26f, 0.36f), reach = size * dice.between(0.29f, 0.37f), tall = (size - trunk) * 0.55f;
     const Point lean = {dice.between(-0.07f, 0.07f) * size, 0, dice.between(-0.07f, 0.07f) * size};
     const Point middle = foot + Point{lean[0], trunk + tall * 0.84f, lean[2]};
     // Every tree has its own green, from cool to a little yellow.
     const float warm = dice.between(0.0f, 1.0f), bright = dice.between(0.86f, 1.08f);
-    const Point leaves = {bright * (0.60f + 0.22f * warm), bright * 0.82f, bright * (0.80f - 0.18f * warm)}, bark = {0.92f, 0.90f, 0.88f};
+    const Point leaves = {tint[0] * bright * (0.60f + 0.22f * warm), tint[1] * bright * 0.82f, tint[2] * bright * (0.80f - 0.18f * warm)}, bark = {0.92f, 0.90f, 0.88f};
     const float turn = dice.between(0, 2 * Pi);
     const auto moved = [&](Vertex v, Point p, float flutter) {
         const float up = std::clamp((p[1] - foot[1]) / size, 0.0f, 1.0f);
@@ -120,6 +121,45 @@ void tree(Grove& grove, Point foot, float size, Dice& dice) {
             reach * dice.between(0.50f, 0.72f), dice.between(-0.6f, 0.6f), dice.between(0.84f, 1.08f), dice.between(0.25f, 0.55f));
     }
 }
+
+// A low dome of leaves on the ground.
+void bush(Grove& grove, Point foot, float size, Dice& dice, Point tint) {
+    const float warm = dice.between(0.0f, 1.0f), bright = dice.between(0.82f, 1.10f), turn = dice.between(0, 2 * Pi);
+    const Point leaves = {tint[0] * bright * (0.60f + 0.24f * warm), tint[1] * bright * 0.84f, tint[2] * bright * (0.78f - 0.20f * warm)};
+    const float reach = size * dice.between(0.55f, 0.80f), tall = size * dice.between(0.42f, 0.62f);
+    const auto bunch = [&](Point center, Point out, float wide, float high, float depth, float flutter) {
+        const Point side = unit(cross({0, 1, 0.01f}, out)), up = cross(out, side);
+        const float corner[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+        const bool flip = dice.roll() < 0.5f;
+        Quad quad;
+        for (int i = 0; i < 4; ++i) {
+            const Point p = center + side * (corner[i][0] * wide) + up * (corner[i][1] * high);
+            const float share = std::clamp((p[1] - foot[1]) / (tall * 1.7f), 0.0f, 1.0f);
+            quad[i] = vertex(p, (corner[i][0] > 0) != flip ? LeafRight : LeafLeft, corner[i][1] > 0 ? 0.0f : Bottom, leaves, depth * (0.50f + 0.52f * share));
+            quad[i].motion = RT64::wr64WindFlag(0.10f * share * share, flutter * share);
+        }
+        grove.quads.push_back(quad);
+    };
+    for (int i = 0; i < 2; ++i) {
+        const float angle = turn + Pi * (float(i) + 0.2f) / 2.0f;
+        bunch(foot + Point{0, tall * 0.62f, 0}, {std::cos(angle), 0.05f, std::sin(angle)}, reach * 1.05f, tall * 0.95f, 0.70f, 0.20f);
+    }
+    for (int i = 0; i < 5; ++i) {
+        const float angle = turn + 2 * Pi * (float(i) + dice.between(-0.25f, 0.25f)) / 5.0f, far = reach * dice.between(0.30f, 0.52f);
+        bunch(foot + Point{std::cos(angle) * far, tall * dice.between(0.38f, 0.66f), std::sin(angle) * far},
+            unit({std::cos(angle), dice.between(0.30f, 0.75f), std::sin(angle)}), reach * dice.between(0.55f, 0.75f), tall * dice.between(0.60f, 0.78f), dice.between(0.88f, 1.08f), 0.35f);
+    }
+}
+
+void measure(std::vector<Grove>& groves) {
+    for (Grove& grove : groves) {
+        grove.low = {1e9f, 1e9f, 1e9f}; grove.high = {-1e9f, -1e9f, -1e9f};
+        for (const Quad& quad : grove.quads) for (const Vertex& v : quad) for (int i = 0; i < 3; ++i) {
+            grove.low[i] = std::min(grove.low[i], float(v.position[i]));
+            grove.high[i] = std::max(grove.high[i], float(v.position[i]));
+        }
+    }
+}
 }
 
 std::vector<Grove> plant(const std::vector<Edge>& walls, const std::vector<Ground>& ground) {
@@ -151,14 +191,101 @@ std::vector<Grove> plant(const std::vector<Edge>& walls, const std::vector<Groun
             }
         }
     }
-    for (Grove& grove : groves) {
-        grove.low = {1e9f, 1e9f, 1e9f}; grove.high = {-1e9f, -1e9f, -1e9f};
-        for (const Quad& quad : grove.quads) for (const Vertex& v : quad) for (int i = 0; i < 3; ++i) {
-            grove.low[i] = std::min(grove.low[i], float(v.position[i]));
-            grove.high[i] = std::max(grove.high[i], float(v.position[i]));
+    measure(groves);
+    return groves;
+}
+
+std::vector<Grove> overgrow(const std::vector<Ground>& hills, const Growth& growth) {
+    using Key = std::array<int, 3>;
+    struct Side { Point a, b; bool ridge = true; };
+    std::map<std::array<Key, 2>, Side> sides;
+    const auto key = [](Point p) { return Key{int(std::lround(p[0])), int(std::lround(p[1])), int(std::lround(p[2]))}; };
+    for (const Ground& g : hills) for (int i = 0; i < 3; ++i) {
+        const Point &a = g[i], &b = g[(i + 1) % 3], &c = g[(i + 2) % 3];
+        Key first = key(a), second = key(b);
+        if (first == second) continue;
+        const bool swapped = second < first;
+        if (swapped) std::swap(first, second);
+        Side& side = sides.try_emplace({first, second}, Side{swapped ? b : a, swapped ? a : b}).first->second;
+        // Along a ridge the ground falls to every side.
+        const float dx = b[0] - a[0], dz = b[2] - a[2], flat = dx * dx + dz * dz;
+        const float along = flat > 1.0f ? std::clamp(((c[0] - a[0]) * dx + (c[2] - a[2]) * dz) / flat, 0.0f, 1.0f) : 0.5f;
+        const float over = a[1] + (b[1] - a[1]) * along - c[1], away = std::hypot(a[0] + dx * along - c[0], a[2] + dz * along - c[2]);
+        if (over < 0.12f * away + 4.0f || std::fabs(b[1] - a[1]) > 1.1f * std::sqrt(flat)) side.ridge = false;
+    }
+
+    struct Plant { Point foot; float size; bool tree; };
+    std::map<std::array<int, 2>, std::vector<Plant>> plants; // Neighbors together.
+    Dice dice{0x0B05CA6Eu};
+    const auto place = [&](Point p, float size, bool tree) {
+        if (p[1] < growth.floor) return;
+        plants[{int(std::floor(p[0] / 1600.0f)), int(std::floor(p[2] / 1600.0f))}].push_back({p, size, tree});
+    };
+    // Thickets and clearings, never an even row.
+    const auto thick = [](Point p) { return std::clamp(0.5f + 0.42f * std::sin(p[0] * 0.0037f + 1.3f * std::sin(p[2] * 0.0021f)) + 0.36f * std::sin(p[2] * 0.0046f + p[0] * 0.0019f), 0.0f, 1.0f); };
+    for (const auto& [ends, side] : sides) {
+        if (!side.ridge) continue;
+        const float length = std::hypot(side.b[0] - side.a[0], side.b[2] - side.a[2]);
+        const float number = length / growth.ridge;
+        const int count = int(number) + (dice.roll() < number - std::floor(number) ? 1 : 0);
+        for (int i = 0; i < count; ++i) {
+            const float t = (float(i) + dice.between(0.1f, 0.9f)) / float(count);
+            Point p = side.a + (side.b + side.a * -1.0f) * t;
+            const float lush = thick(p);
+            if (dice.roll() > 0.25f + 0.95f * lush) continue;
+            const bool tree = dice.roll() < growth.trees;
+            const float size = dice.between(growth.low, growth.high) * (tree ? 2.1f : 1.15f) * (0.62f + 0.62f * lush) * dice.between(0.8f, 1.2f);
+            p[1] -= size * 0.10f;
+            place(p, size, tree);
         }
     }
+    for (const Ground& g : hills) {
+        const Point u = g[1] + g[0] * -1.0f, v = g[2] + g[0] * -1.0f, n = cross(u, v);
+        const float area = 0.5f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (area < 1.0f || std::fabs(n[1]) < 0.35f * 2.0f * area) continue; // Nothing holds on a cliff.
+        const float number = area / (growth.slope * growth.slope);
+        const int count = int(number) + (dice.roll() < number - std::floor(number) ? 1 : 0);
+        for (int i = 0; i < count; ++i) {
+            float s = dice.roll(), t = dice.roll();
+            if (s + t > 1) { s = 1 - s; t = 1 - t; }
+            Point p = g[0] + u * s + v * t;
+            const float lush = thick(p);
+            if (dice.roll() > 0.15f + 1.1f * lush) continue;
+            const float size = dice.between(growth.low, growth.high) * (0.65f + 0.60f * lush);
+            p[1] -= size * 0.12f;
+            place(p, size, dice.roll() < growth.trees * 0.25f);
+        }
+    }
+    std::vector<Grove> groves;
+    for (const auto& [cell, members] : plants) {
+        groves.emplace_back();
+        for (const Plant& p : members) {
+            if (p.tree) tree(groves.back(), p.foot, p.size, dice, growth.tint);
+            else bush(groves.back(), p.foot, p.size, dice, growth.tint);
+        }
+    }
+    measure(groves);
     return groves;
+}
+
+void surround(Point foot, const std::vector<Ground>& ground, Point tint, std::vector<Quad>& out) {
+    Dice dice{(uint32_t(int32_t(foot[0])) * 73856093u) ^ (uint32_t(int32_t(foot[2])) * 19349663u) ^ 0x51Eu};
+    if (dice.state == 0) dice.state = 1;
+    for (int i = 0; i < 4; ++i) dice.roll();
+    Grove grove;
+    const int count = 2 + int(dice.roll() * 3);
+    const float turn = dice.between(0, 2 * Pi);
+    for (int i = 0; i < count; ++i) {
+        const float angle = turn + 2 * Pi * (float(i) + dice.between(-0.3f, 0.3f)) / float(count), far = dice.between(14.0f, 40.0f), size = dice.between(26.0f, 46.0f);
+        Point p = foot + Point{std::cos(angle) * far, 0, std::sin(angle) * far};
+        // Its outer leaves need ground as well.
+        float y = 0, edge = 0;
+        if (!height(ground, p[0], p[2], y) || std::fabs(y - foot[1]) > 45.0f || y < ShoreHeight) continue;
+        if (!height(ground, p[0] + std::cos(angle) * size * 0.7f, p[2] + std::sin(angle) * size * 0.7f, edge) || std::fabs(edge - y) > 30.0f) continue;
+        p[1] = y - size * 0.08f;
+        bush(grove, p, size, dice, tint);
+    }
+    out.insert(out.end(), grove.quads.begin(), grove.quads.end());
 }
 
 namespace {

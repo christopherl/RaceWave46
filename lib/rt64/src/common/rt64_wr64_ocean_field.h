@@ -33,6 +33,10 @@ namespace RT64 {
         return wr64WaveRangeSetting.load(std::memory_order_relaxed);
     }
 
+    // Set while a course has a sea of its own. Its waves are as high far away as
+    // they should be, and have to be seen in time.
+    inline std::atomic<bool> wr64OceanWavesAuthored{false};
+
     inline int32_t wr64OceanRing(int32_t q, int32_t r) {
         return std::max({std::abs(q), std::abs(r), std::abs(q - r)});
     }
@@ -202,7 +206,7 @@ namespace RT64 {
             forEach(extent, [&](int32_t q, int32_t r, size_t cell) {
                 const float t = std::clamp((float(wr64OceanRing(q, r)) - fadeStart) / (float(extent) - fadeStart), 0.0f, 1.0f);
                 float value = height[cell];
-                const float limited = calm * std::tanh(value / calm);
+                const float limited = wr64OceanWavesAuthored.load(std::memory_order_relaxed) ? value : calm * std::tanh(value / calm);
                 value += (limited - value) * std::clamp(float(wr64OceanRing(q, r) - (nativeRings - BlendRings)) / float(BlendRings + 3), 0.0f, 1.0f);
                 field->height[field->index(q, r)] = value * (1.0f - t * t * (3.0f - 2.0f * t));
             });

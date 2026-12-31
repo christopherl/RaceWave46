@@ -26,13 +26,15 @@ namespace RT64 {
         struct Weather {
             Wr64OceanSwell::Sea sea;
             bool surf = true;           // Breakers on the beaches.
-            float surfHeight = SurfHeight;
+            float surfHeight = SurfHeight, surfReach = SurfReach;
             float capLimit = 2.75f;     // How much sharper than usual a crest is when it topples.
             float capLife = 3.2f;       // Seconds.
             float drift = 26.0f;        // Of the foam with the wind, units per second.
             float groupHeight = 26.0f, groupSpread = 16.0f;
             float pause = 8.0f, pauseSpread = 16.0f; // Seconds between groups.
             float coastShare = 0.12f, coastReach = 950.0f; // Swell left at the shore.
+            bool rollers = false;       // Single waves ahead of the player instead of groups.
+            float rollerWide = 420.0f;  // Half the length of their crest: there is a way around.
             float storm = 0.0f;         // Dark water and torn foam for the renderer.
         };
         // Steep, high and white, for a course with walls instead of beaches.
@@ -47,39 +49,48 @@ namespace RT64 {
             w.storm = 1.0f;
             return w;
         }
+        // Water to race on: a low, long swell from one side that a craft can be
+        // steered on as on the game's own, and single high waves in between.
+        static Weather gentle(double height, double longest, double shortest, float high, float highSpread, float wide) {
+            Weather w;
+            w.sea.height = height; w.sea.longest = longest; w.sea.shortest = shortest;
+            w.sea.choppiness = 0.45; w.sea.focus = 3.0;
+            w.surfHeight = 24.0f; w.surfReach = 800.0f;
+            w.rollers = true; w.groupHeight = high; w.groupSpread = highSpread; w.rollerWide = wide;
+            w.pause = 2.0f; w.pauseSpread = 2.6f;
+            return w;
+        }
         // The sea of each course, by the game's own numbers.
         static Weather of(uint32_t course) {
             Weather w;
             switch (course) {
+            case 0: return gentle(5.0, 1900.0, 460.0, 56.0f, 18.0f, 330.0f); // Dolphin Park.
             case 1: // Sunny Beach: a light breeze, low breakers.
-                w.sea.longest = 1700.0; w.sea.height = 8.0; w.surfHeight = 30.0f;
-                w.groupHeight = 15.0f; w.groupSpread = 9.0f; w.pause = 12.0f; w.pauseSpread = 18.0f;
-                break;
-            case 2: // Sunset Bay: long evening swell from far out.
-                w.sea.longest = 2300.0; w.sea.shortest = 300.0; w.sea.height = 11.5; w.sea.choppiness = 0.8; w.surfHeight = 38.0f;
-                w.groupHeight = 27.0f; w.groupSpread = 14.0f; w.capLimit = 3.0f;
-                break;
+                w = gentle(3.6, 1700.0, 440.0, 44.0f, 14.0f, 310.0f);
+                w.surfHeight = 18.0f; w.pause = 2.4f; w.pauseSpread = 3.0f;
+                return w;
+            case 2: return gentle(4.8, 2300.0, 520.0, 56.0f, 19.0f, 350.0f); // Sunset Bay: long evening swell.
             case 3: return stormy();
             case 4: // Drake Lake: ripples on a still lake, nothing that breaks.
                 w.sea.longest = 800.0; w.sea.shortest = 210.0; w.sea.height = 1.8; w.sea.choppiness = 0.3; w.surf = false;
                 w.capLimit = 99.0f; w.groupHeight = 0.0f; w.groupSpread = 0.0f; w.coastShare = 0.4f; w.coastReach = 300.0f;
-                break;
-            case 5: // Port Blue: short chop between the walls of the harbor.
-                w.sea.longest = 1000.0; w.sea.shortest = 210.0; w.sea.height = 6.5; w.surf = false;
-                w.capLimit = 3.2f; w.groupHeight = 10.0f; w.groupSpread = 8.0f; w.coastShare = 0.4f; w.coastReach = 450.0f;
-                break;
+                return w;
+            case 5: // Port Blue: what gets past the walls of the harbor.
+                w = gentle(4.0, 1300.0, 400.0, 42.0f, 14.0f, 230.0f);
+                w.surf = false; w.coastShare = 0.4f; w.coastReach = 300.0f;
+                return w;
             case 6: // Twilight City: night wind over the canals.
-                w.sea.longest = 1200.0; w.sea.shortest = 220.0; w.sea.height = 5.5; w.surf = false;
-                w.capLimit = 3.1f; w.groupHeight = 11.0f; w.groupSpread = 8.0f; w.coastShare = 0.25f; w.coastReach = 400.0f;
-                break;
+                w = gentle(3.0, 1300.0, 400.0, 36.0f, 12.0f, 220.0f);
+                w.surf = false; w.coastShare = 0.3f; w.coastReach = 300.0f;
+                return w;
             case 7: // Southern Island: the open ocean rolls onto the reef.
-                w.sea.longest = 2200.0; w.sea.height = 14.0;
-                w.groupHeight = 30.0f; w.groupSpread = 15.0f; w.pause = 6.0f; w.pauseSpread = 12.0f; w.capLimit = 2.5f;
-                break;
+                w = gentle(6.5, 2200.0, 520.0, 58.0f, 16.0f, 360.0f);
+                w.surfHeight = 28.0f; w.pause = 1.8f; w.pauseSpread = 2.4f;
+                return w;
             case 8: // Glacier Coast: slow, heavy, round swell between the floes.
-                w.sea.longest = 2300.0; w.sea.shortest = 340.0; w.sea.height = 9.0; w.sea.choppiness = 0.55; w.surf = false;
-                w.capLimit = 3.3f; w.groupHeight = 20.0f; w.groupSpread = 12.0f; w.coastShare = 0.3f; w.coastReach = 600.0f;
-                break;
+                w = gentle(4.4, 2300.0, 560.0, 52.0f, 17.0f, 340.0f);
+                w.surf = false; w.coastShare = 0.3f; w.coastReach = 500.0f;
+                return w;
             }
             return w;
         }
@@ -99,10 +110,22 @@ namespace RT64 {
         std::vector<SurfCell> surf_;
         std::vector<float> open_;      // Share of the open swell left at a cell.
         std::vector<Point> drift_;     // Foam movement, units per second.
+        std::vector<Point> place_, shore_; // Where the cells lie on the course, and its shoreline.
+        std::vector<float> ground_, above_, nearest_; // Height of the ground, the same above the water, squared way to the shore.
+        std::vector<uint32_t> nearestShore_;
+        std::vector<int32_t> waiting_;
+        std::vector<uint8_t> queued_;
 
         struct Group { bool active = false; double start = 0.0; float x = 0, z = 0, dx = 0, dz = 0, height = 0, wave = 0, life = 0; };
         Group group_;
         double nextGroup_ = 7.0;
+
+        struct Roller { bool active = false; double start = 0.0; float x = 0, z = 0, dx = 0, dz = 0, height = 0, wave = 0, wide = 0, speed = 0; };
+        static constexpr float RollerLife = 10.0f, RollerRise = 2.0f, RollerMeets = 3.6f;
+        std::array<Roller, 6> rollers_{};
+        std::vector<Point> makers_;    // Where the game raises high waves of its own.
+        Point player_{}, course_{};    // Where the player is and how fast, units per second.
+        bool known_ = false;
         std::mt19937 random_{ 64 };
 
         float uniform() { return (float(random_() >> 8) + 0.5f) / 16777216.0f; }
@@ -133,7 +156,7 @@ namespace RT64 {
                 // No two waves are alike, along the beach or one after another.
                 const float set = 0.72f + 0.28f * std::sin(number * 0.9f), own = scatter(id);
                 const float patch = 0.82f + 0.18f * std::sin(s.along * (1.6f + own) + own * 40.0f);
-                const float wanted = weather_.surfHeight * (0.45f + 0.55f * own) * set * patch * s.exposure * smooth(SurfReach, 420.0f, s.distance);
+                const float wanted = weather_.surfHeight * (0.45f + 0.55f * own) * set * patch * s.exposure * smooth(weather_.surfReach, 420.0f, s.distance);
                 // Higher than the water is deep: the wave has broken.
                 const float limit = depth * 0.62f + 3.0f;
                 const float broken = smooth(0.65f, 1.0f, wanted / limit);
@@ -192,6 +215,81 @@ namespace RT64 {
         }
         static float speed(const Group &g) { return std::sqrt(Gravity * g.wave / 6.2831853f); }
 
+        void followPlayer(float seconds, float x, float z) {
+            const bool sound = std::isfinite(x) && std::isfinite(z);
+            const float vx = (x - player_[0]) / seconds, vz = (z - player_[1]) / seconds;
+            if (!sound || !known_ || !(vx * vx + vz * vz < 2500.0f * 2500.0f)) course_ = {};
+            else { course_[0] += (vx - course_[0]) * 0.12f; course_[1] += (vz - course_[1]) * 0.12f; }
+            known_ = sound;
+            if (sound) player_ = { x, z };
+        }
+        // A wave that will lie across the player's way in a few seconds: early
+        // enough to be seen, and short enough to go around or to take at an end.
+        void launchRoller() {
+            const auto free = std::find_if(rollers_.begin(), rollers_.end(), [](const Roller &r) { return !r.active; });
+            if (!known_ || seconds_ < nextGroup_ || free == rollers_.end()) return;
+            nextGroup_ = seconds_ + 0.5;
+            const float pace = std::hypot(course_[0], course_[1]);
+            for (int attempt = 0; attempt < 6; ++attempt) {
+                Roller r;
+                r.wide = weather_.rollerWide * (0.85f + 0.35f * uniform());
+                r.wave = (700.0f + 0.9f * weather_.rollerWide) * (0.9f + 0.2f * uniform());
+                r.height = weather_.groupHeight + weather_.groupSpread * uniform();
+                r.speed = 0.55f * std::sqrt(Gravity * r.wave / 6.2831853f);
+                const float turn = std::atan2(wind_[1], wind_[0]) + (uniform() - 0.5f) * 0.8f;
+                r.dx = std::cos(turn); r.dz = std::sin(turn);
+                // Beside the way as often as on it.
+                const float aside = (uniform() * 2.0f - 1.0f) * 1.2f * r.wide, meets = RollerMeets * (0.85f + 0.4f * uniform());
+                const Point ahead = pace > 60.0f ? Point{ course_[0] / pace, course_[1] / pace } : Point{ r.dx, r.dz };
+                const float reach = std::max(pace * meets, 1500.0f);
+                const float tx = player_[0] + ahead[0] * reach - ahead[1] * aside, tz = player_[1] + ahead[1] * reach + ahead[0] * aside;
+                const int row = int(std::lround(tz / 55.42562584f)), column = int(std::lround(tx / 64.0f + float(row) * 0.5f));
+                if (open_[Wr64OceanSwell::cell(column, row)] < 0.75f) continue; // Too close to the shore.
+                const auto close = [&](float x, float z, float reach) { return std::hypot(x - tx, z - tz) < reach; };
+                if (std::any_of(makers_.begin(), makers_.end(), [&](const Point &m) { return close(m[0], m[1], 1500.0f); })) continue;
+                // Never two on top of each other.
+                if (std::any_of(rollers_.begin(), rollers_.end(), [&](const Roller &o) {
+                    const float then = float(seconds_ - o.start) + meets;
+                    return o.active && then < RollerLife && close(o.x + o.dx * o.speed * then, o.z + o.dz * o.speed * then, 1300.0f);
+                })) continue;
+                r.x = tx - r.dx * r.speed * meets; r.z = tz - r.dz * r.speed * meets;
+                r.start = seconds_; r.active = true;
+                *free = r;
+                nextGroup_ = seconds_ + weather_.pause + weather_.pauseSpread * uniform();
+                return;
+            }
+        }
+        void addRollers() {
+            launchRoller();
+            for (Roller &r : rollers_) {
+                if (!r.active) continue;
+                const float age = float(seconds_ - r.start);
+                if (age >= RollerLife) { r.active = false; continue; }
+                const float grown = smooth(0.0f, RollerRise, age) * smooth(RollerLife, RollerLife - 3.5f, age);
+                const float gx = r.x + r.dx * r.speed * age, gz = r.z + r.dz * r.speed * age;
+                const float k = 6.2831853f / r.wave, narrow = 0.42f * r.wave;
+                const float far = std::max(1.35f * r.wide, 2.6f * narrow) * 1.2f;
+                const int row0 = int(std::lround(gz / 55.42562584f)), rows = int(far / 55.0f) + 1, span = int(far / 64.0f) + 1;
+                for (int row = row0 - rows; row <= row0 + rows; ++row) {
+                    const int column0 = int(std::lround(gx / 64.0f + float(row) * 0.5f));
+                    for (int column = column0 - span; column <= column0 + span; ++column) {
+                        const auto p = Wr64OceanSwell::position(column, row);
+                        const float dx = p[0] - gx, dz = p[1] - gz, b = dz * r.dx - dx * r.dz;
+                        // The ends of the crest lag behind.
+                        const float a = dx * r.dx + dz * r.dz + b * b / 2600.0f;
+                        const float side = b / r.wide, end = side * side * side * side;
+                        if (end > 4.0f || std::fabs(a) > 2.6f * narrow) continue;
+                        const size_t cell = Wr64OceanSwell::cell(column, row);
+                        const float crest = std::exp(-a * a / (narrow * narrow)) * std::cos(k * a), size = grown * std::exp(-end) * open_[cell];
+                        height_[cell] += r.height * size * crest;
+                        // White along the top, so it shows from afar.
+                        const float white = smooth(0.80f, 0.97f, crest) * smooth(0.25f, 0.7f, size) * (0.8f + 0.2f * scatter(int32_t(cell)));
+                        foam_[cell] = std::max(foam_[cell], white);
+                    }
+                }
+            }
+        }
+
         void moveFoam(float seconds) {
             const float keep = std::exp(-seconds / weather_.capLife);
             for (int32_t cell = 0; cell < Cells; ++cell)
@@ -238,6 +336,7 @@ namespace RT64 {
             drift_.assign(Cells, { wind_[0] * weather_.drift, wind_[1] * weather_.drift });
             surf_.clear();
             seconds_ = 0.0; group_ = {}; nextGroup_ = 7.0; random_.seed(64);
+            rollers_ = {}; known_ = false; course_ = {};
         }
 
         // ground(x, z): height of the course there, minus infinity if unknown
@@ -245,8 +344,8 @@ namespace RT64 {
         // middle of the course.
         template <typename Ground> void coast(Ground &&ground, float level, float middleX, float middleZ) {
             constexpr float periods[3][2] = {{12288.0f, -7094.48f}, {0.0f, 14188.96f}, {12288.0f, 7094.48f}};
-            std::vector<Point> place(Cells), shore;
-            std::vector<float> above(Cells);
+            place_.resize(Cells);
+            ground_.resize(Cells);
             for (int32_t cell = 0; cell < Cells; ++cell) {
                 auto p = Wr64OceanSwell::position(cell % Wr64OceanSwell::Columns, cell / Wr64OceanSwell::Columns);
                 for (int guard = 0; guard < 8; ++guard) {
@@ -259,29 +358,58 @@ namespace RT64 {
                     if (best == p) break;
                     p = best;
                 }
-                place[cell] = p;
-                above[cell] = ground(p[0], p[1]) - level;
+                place_[cell] = p;
+                ground_[cell] = ground(p[0], p[1]);
             }
+            tide(level);
+        }
+
+        // The same course with its water at another level. The tide of Southern
+        // Island moves with every step, so this has to be quick.
+        void tide(float level) {
+            if (ground_.empty()) return;
+            const auto &place = place_;
+            auto &above = above_;
+            auto &shore = shore_;
+            above.resize(Cells);
+            shore.clear();
+            nearest_.assign(Cells, 1.0e12f);
+            nearestShore_.assign(Cells, 0);
+            waiting_.clear();
+            queued_.assign(Cells, 0);
+            const auto offer = [&](int32_t cell, uint32_t point) {
+                const float dx = shore[point][0] - place[cell][0], dz = shore[point][1] - place[cell][1], square = dx * dx + dz * dz;
+                if (square >= nearest_[cell] || square > (SurfReach + 200.0f) * (SurfReach + 200.0f)) return;
+                nearest_[cell] = square;
+                nearestShore_[cell] = point;
+                if (!queued_[cell]) { queued_[cell] = 1; waiting_.push_back(cell); }
+            };
+            for (int32_t cell = 0; cell < Cells; ++cell) above[cell] = ground_[cell] - level;
             for (int32_t cell = 0; cell < Cells; ++cell) for (int i = 0; i < 6; i += 2) {
                 const int32_t other = beside_[cell][i];
                 const float a = above[cell], b = above[other];
                 if (!std::isfinite(a) || !std::isfinite(b) || (a < 0.0f) == (b < 0.0f)) continue;
                 const float t = a / (a - b);
                 const float dx = place[other][0] - place[cell][0], dz = place[other][1] - place[cell][1];
-                if (dx * dx + dz * dz < 10000.0f) shore.push_back({ place[cell][0] + dx * t, place[cell][1] + dz * t });
+                if (dx * dx + dz * dz >= 10000.0f) continue;
+                shore.push_back({ place[cell][0] + dx * t, place[cell][1] + dz * t });
+                offer(cell, uint32_t(shore.size() - 1));
+                offer(other, uint32_t(shore.size() - 1));
             }
             surf_.clear();
             open_.assign(Cells, 1.0f);
             drift_.assign(Cells, { wind_[0] * weather_.drift, wind_[1] * weather_.drift });
             if (shore.empty()) return;
+            // Each cell tells its neighbors which piece of shore it is closest to.
+            for (size_t next = 0; next < waiting_.size(); ++next) {
+                const int32_t cell = waiting_[next];
+                queued_[cell] = 0;
+                for (int32_t other : beside_[cell]) offer(other, nearestShore_[cell]);
+            }
             for (int32_t cell = 0; cell < Cells; ++cell) {
                 const Point p = place[cell];
-                float nearest = 1.0e12f;
-                Point to{};
-                for (const Point &s : shore) {
-                    const float dx = s[0] - p[0], dz = s[1] - p[1], square = dx * dx + dz * dz;
-                    if (square < nearest) { nearest = square; to = { dx, dz }; }
-                }
+                const float nearest = nearest_[cell];
+                const Point to = nearest < 1.0e12f ? Point{ shore[nearestShore_[cell]][0] - p[0], shore[nearestShore_[cell]][1] - p[1] } : Point{};
                 const bool land = std::isfinite(above[cell]) && above[cell] >= 0.0f;
                 const float distance = std::sqrt(nearest) * (land ? -1.0f : 1.0f);
                 if (distance > SurfReach) continue;
@@ -310,17 +438,21 @@ namespace RT64 {
             seconds_ += seconds;
             const auto &open = swell_.update(seconds_);
             for (int32_t cell = 0; cell < Cells; ++cell) height_[cell] = open[cell] * open_[cell];
-            addGroup(x, z);
+            if (weather_.rollers) { followPlayer(seconds, x, z); addRollers(); }
+            else addGroup(x, z);
             moveFoam(seconds);
             breakCrests(seconds);
             addSurf();
             return height_;
         }
 
+        // Places the high waves keep away from, because the game has its own there.
+        void keepClear(std::vector<std::array<float, 2>> places) { makers_ = std::move(places); }
         const std::vector<float> &foam() const { return foam_; }
         std::array<float, 2> wind() const { return wind_; }
         size_t surfCells() const { return surf_.size(); }
         bool groupActive() const { return group_.active; }
+        int rollersActive() const { return int(std::count_if(rollers_.begin(), rollers_.end(), [](const Roller &r) { return r.active; })); }
         std::shared_ptr<const Wr64OceanFoam> publishable() const {
             auto out = std::make_shared<Wr64OceanFoam>();
             out->cells.resize(Cells);

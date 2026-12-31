@@ -9,6 +9,7 @@
 #include <memory>
 #include <vector>
 
+#include "../lib/rt64/src/common/rt64_wr64_ocean_field.h"
 #include "../lib/rt64/src/common/rt64_wr64_ocean_surf.h"
 #include "../lib/rt64/src/common/rt64_wr64_sea_floor.h"
 
@@ -75,7 +76,10 @@ void findCoast(const uint8_t *rdram) {
     if (!floor.valid()) return;
     for (uint32_t i = 0; i < 6; ++i) now[i + 8] = uint32_t(word(rdram, now[7] + i * 64));
     if (now == ocean.coast) return;
+    // Only the tide moved: the ground is still the same.
+    const bool same = std::equal(now.begin() + 1, now.end(), ocean.coast.begin() + 1);
     ocean.coast = now;
+    if (same) { ocean.sea->tide(float(int32_t(now[0]))); return; }
     ocean.sea->coast([&](float x, float z) { return floor.height(x, z); }, float(int32_t(now[0])),
         float(int32_t(now[1])) + float(now[2]) * 0.5f, float(int32_t(now[3])) + float(now[4]) * 0.5f);
 }
@@ -105,6 +109,7 @@ extern "C" void wr64_ocean_swell_before_step(uint8_t *rdram) {
 // view 1 is the second player's part of the same step.
 extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     const bool on = wanted(rdram);
+    RT64::wr64OceanWavesAuthored.store(on && word(rdram, 0x800D8170) != MarineFortress, std::memory_order_relaxed);
     if (!on && ocean.level <= 0.0f) return;
     if (const int32_t course = word(rdram, 0x800D8170); on && ocean.course != course) {
         ocean.course = course;
@@ -133,8 +138,17 @@ extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     ocean.placed = true;
 }
 
-// The course's own swell makers rest while the ocean replaces them. The storm
-// leaves them in: a jump over the pier needs its big wave.
+// The game's own wave makers stay: each course has a few, placed where high
+// waves belong, like those behind the ramp of Sunset Bay.
 extern "C" uint32_t wr64_ocean_swell_makers(const uint8_t *rdram, uint32_t count) {
-    return wanted(rdram) && word(rdram, 0x800D8170) != MarineFortress ? 0 : count;
+    if (ocean.sea && count <= 8) {
+        std::vector<std::array<float, 2>> places;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t maker = 0x801BFB70 + i * 0x40; // A line of cells: start, step, number.
+            const float half = float(word(rdram, maker + 0x1C)) * 0.5f;
+            places.push_back({ real(rdram, maker) + real(rdram, maker + 0x8) * half, real(rdram, maker + 0x4) + real(rdram, maker + 0xC) * half });
+        }
+        ocean.sea->keepClear(std::move(places));
+    }
+    return count;
 }

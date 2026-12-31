@@ -232,13 +232,7 @@ namespace RT64 {
     }
 
     uint32_t VIHistory::logicalRateFromFactors() {
-        if ((factors[0] != 0) && std::all_of(factors.begin(), factors.end(), [&](uint32_t factor) { return factor == factors[0]; })) {
-            const uint32_t FullRate = 60; // TODO: PAL support.
-            return FullRate / factors[0];
-        }
-        else {
-            return 0;
-        }
+        return nativeRate.of(factors);
     }
 
     const VIHistory::Present &VIHistory::top() const {

@@ -127,7 +127,32 @@ void wind() {
 }
 }
 
+static void hills() {
+    // A roof of two slopes: a ridge along x at height 400.
+    const Point a{0, 400, 0}, b{4000, 400, 0}, c{0, 0, 900}, d{4000, 0, 900}, e{0, 0, -900}, f{4000, 0, -900};
+    const std::vector<Ground> roof = {{a, c, b}, {b, c, d}, {a, b, e}, {b, f, e}};
+    const Growth growth{120, 350, 60, 110, 100, 0.2f, {1, 1, 1}};
+    const auto groves = overgrow(roof, growth);
+    size_t quads = 0;
+    float highest = 0;
+    for (const Grove& grove : groves) {
+        quads += grove.quads.size();
+        highest = std::max(highest, grove.high[1]);
+        require(grove.low[1] > growth.floor - 60.0f, "nothing grows at the foot of a hill");
+    }
+    require(quads > 100 && quads < 2500 && highest > 440.0f, "plants stand on the ridge");
+    const auto again = overgrow(roof, growth);
+    require(again.size() == groves.size() && again[0].quads.size() == groves[0].quads.size() && again[0].quads[0][0].position == groves[0].quads[0][0].position, "the same plants each time");
+    require(overgrow({}, growth).empty(), "no hill, no plants");
+    std::vector<Quad> around;
+    surround({2000, 50, 5000}, roof, {1, 1, 1}, around);
+    require(around.empty(), "no bushes beside the ground");
+    surround({2000, 50, 0}, {{Point{0, 50, -2000}, Point{0, 50, 2000}, Point{4000, 50, 0}}}, {1, 1, 1}, around);
+    require(!around.empty(), "bushes on level ground");
+}
+
 int main() {
+    hills();
     trees(); palms(); reliefs(); wind();
     int clear = 0;
     for (int i = 0; i < 2048; ++i) { clear += !(TreeTexels[i] & 1); require(i % 64 < 46 || (TreeTexels[i] & 1), "bark is solid"); }

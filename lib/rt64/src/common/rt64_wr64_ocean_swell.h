@@ -23,6 +23,7 @@ namespace RT64 {
             double wind = 0.9;                         // Direction, radians.
             double choppiness = 1.0;                   // 0 is round, 1 pointed crests.
             double gravity = 390.0;                    // Units per second squared.
+            double focus = 1.0;                        // Above 1 the waves keep closer to the wind.
         };
 
     private:
@@ -106,7 +107,7 @@ namespace RT64 {
                 const double k = std::hypot(kx, kz);
                 if (k < turn / sea.longest || k > turn / sea.shortest) return 0.0;
                 const double along = (kx * std::cos(sea.wind) + kz * std::sin(sea.wind)) / k;
-                const double spread = along > 0.0 ? along * along + 0.05 : 0.02;
+                const double spread = (along > 0.0 ? std::pow(along * along, sea.focus) + 0.05 / sea.focus : 0.02 / sea.focus);
                 // Phillips: long swell carries the energy, short waves ride on it.
                 return std::sqrt(std::exp(-peak * peak / (k * k)) * spread / (k * k * k * k));
             };

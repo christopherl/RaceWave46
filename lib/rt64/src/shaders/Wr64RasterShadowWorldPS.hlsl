@@ -1,9 +1,16 @@
 // Shadow receiving for explicitly selected native static world surfaces.
 // Native texture, fog, alpha/coverage, depth and blending stay in RasterPS.
+#ifdef LIBRARY // Linked with the values of one material, see rt64_wr64_special_shader.h.
+#define WR64_SURFACE
+#else
 #define DYNAMIC_RENDER_PARAMS
+#endif
 #define PSMain Wr64WorldBasePSMain
 #include "RasterPS.hlsl"
 #undef PSMain
+#ifdef LIBRARY
+RenderParams getRenderParams();
+#endif
 
 #include "Wr64WaterParams.hlsli"
 ByteAddressBuffer wr64Positions : register(t27, space0);
@@ -13,12 +20,8 @@ ByteAddressBuffer wr64Indices : register(t35, space0);
 #include "Wr64Shoreline.hlsli"
 #include "Wr64Ground.hlsli"
 
-void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
-    float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
-    float3 worldPosition : TEXCOORD1, bool frontFace : SV_IsFrontFace,
-    uint primitiveId : SV_PrimitiveID,
-    WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
-    WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
+LIBRARY_EXPORT void Wr64Surface(float4 position, float2 uv, float4 smoothColor, float4 flatColor,
+    float3 worldPosition, bool frontFace, uint primitiveId, out float4 pixelColor, out float4 pixelAlpha) {
     RenderParams rp = getRenderParams();
     const float2 ddxUV = ddx(uv), ddyUV = ddy(uv);
     const float3 ddxP = ddx(worldPosition), ddyP = ddy(worldPosition);
@@ -164,3 +167,14 @@ void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
         pixelColor.rgb = saturate(pixelColor.rgb + (shore - surface) * clearAir);
     }
 }
+
+#ifndef LIBRARY
+void PSMain(float4 position : SV_POSITION, float2 uv : TEXCOORD0,
+    float4 smoothColor : COLOR0, nointerpolation float4 flatColor : COLOR1,
+    float3 worldPosition : TEXCOORD1, bool frontFace : SV_IsFrontFace,
+    uint primitiveId : SV_PrimitiveID,
+    WR64_RT_COLOR_OUTPUT out float4 pixelColor : SV_TARGET0,
+    WR64_RT_ALPHA_OUTPUT out float4 pixelAlpha : SV_TARGET1) {
+    Wr64Surface(position, uv, smoothColor, flatColor, worldPosition, frontFace, primitiveId, pixelColor, pixelAlpha);
+}
+#endif

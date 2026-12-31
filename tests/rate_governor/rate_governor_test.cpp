@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "common/rt64_wr64_native_rate.h"
 #include "common/rt64_wr64_rate_governor.h"
 
 static void check(bool condition, const char *message) {
@@ -57,6 +58,14 @@ int main() {
       check(!g.skipRemaining(500.0, 40.0, 0), "unknown native rate never skips");
       g.step(120.0, 1, 4.0, 20); g.step(39.0, 3, 4.0, 20); g.step(39.0, 3, 4.0, 20);
       check(!g.skipRemaining(30.0, 13.0, 20), "one stall is forgotten quickly"); }
+
+    { RT64::Wr64NativeRate r;
+      check(r.of({0, 0, 0}) == 0 && r.of({0, 3, 3}) == 0 && r.of({3, 4, 3}) == 0, "unknown until three steps agree");
+      check(r.of({3, 3, 3}) == 20, "three blanks are 20 Hz");
+      check(r.of({3, 4, 3}) == 20 && r.of({3, 4, 2}) == 20 && r.of({2, 3, 3}) == 20, "a slip of a blank keeps the rate");
+      check(r.of({4, 4, 3}) == 0 && r.of({3, 9, 3}) == 0, "a slower game loses it");
+      check(r.of({2, 2, 3}) == 0 && r.of({2, 2, 2}) == 30 && r.of({2, 3, 2}) == 30, "another rate takes over");
+      check(r.of({0, 0, 0}) == 0, "gone when nothing is shown"); }
 
     std::puts("PASS");
 }

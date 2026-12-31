@@ -37,11 +37,24 @@ static void floorMesh() {
     require(floor.height(5000, 0) == Wr64SeaFloor::None && floor.height(NAN, 0) == Wr64SeaFloor::None, "outside the course");
 }
 
-int main() {
+static void ride();
+
+int main(int count, char **) {
+    if (count > 1) { ride(); std::cout << "PASS\n"; return 0; }
     floorMesh();
     Wr64Ocean ocean;
     ocean.coast(island, 0.0f, 0.0f, 0.0f);
     require(ocean.surfCells() > 500, "a coast has surf");
+    {
+        // A moving tide gives the same coast as measuring it all again.
+        Wr64Ocean moved;
+        moved.coast(island, 0.0f, 0.0f, 0.0f);
+        for (float level = 1.0f; level <= 12.0f; level += 1.0f) moved.tide(level);
+        Wr64Ocean fresh;
+        fresh.coast(island, 12.0f, 0.0f, 0.0f);
+        require(moved.surfCells() == fresh.surfCells(), "the tide moves the shore");
+        require(moved.surfCells() != ocean.surfCells(), "the shore follows the tide");
+    }
     const auto start = std::chrono::steady_clock::now();
     double nearFoam = 0, farFoam = 0, nearCount = 0, farCount = 0;
     float highest = 0, calm = 0, jump = 0, breaker = 0;
@@ -133,7 +146,7 @@ int main() {
         }
         caps /= 300.0 * Wr64Ocean::Cells;
         std::cout << "course " << course << " highest " << most << " jump " << step << " foam " << caps << '\n';
-        require(most < stormHighest * 1.05f && step < 18.0f, "milder than the storm");
+        require(most < 118.0f && step < 14.0f, "within the range of the grid");
         require(sea.publishable()->storm == 0.0f && caps < 0.12, "no storm look");
         if (course == 4) { lake = most; require(caps == 0.0, "nothing breaks on the lake"); }
         else require(most > 20.0f, "a sea worth riding");
@@ -145,4 +158,53 @@ int main() {
     wr64PublishOceanFoam({});
     require(wr64OceanStorm() == 0.0f, "and ends with it");
     std::cout << "PASS\n";
+}
+
+static void ride() {
+    // At racing speed: single high waves on the way or beside it, seen in time,
+    // with a way around them, and water that is easy to steer on in between.
+    for (uint32_t course : { 0u, 1u, 2u, 5u, 6u, 7u, 8u }) {
+        const auto weather = Wr64Ocean::of(course);
+        Wr64Ocean sea(weather);
+        const float pace = 1150.0f, dx = 0.6f, dz = -0.8f;
+        const auto at = [&](const std::vector<float> &h, float x, float z) {
+            const int row = int(std::lround(z / 55.42562584f));
+            return h[Wr64OceanSwell::cell(int(std::lround(x / 64.0f + float(row) * 0.5f)), row)];
+        };
+        int met = 0, seen = 0, clear = 0, high = 0, quiet = 0;
+        double slope = 0.0;
+        bool on = false;
+        float white = 9.0f;
+        for (int i = 0; i < 2400; ++i) {
+            const float x = i * 0.05f * pace * dx, z = i * 0.05f * pace * dz;
+            const auto &h = sea.update(0.05f, x, z);
+            const float here = at(h, x, z);
+            const bool now = here > weather.groupHeight * 0.6f;
+            if (now) ++high;
+            else if (std::fabs(here) < 12.0f) { const float d = at(h, x + 128.0f * dx, z + 128.0f * dz) - here; slope += std::fabs(d) / 128.0f; ++quiet; }
+            if (now && !on) {
+                ++met;
+                for (float side = -900.0f; side <= 900.0f; side += 100.0f)
+                    if (std::fabs(at(h, x - side * dz, z + side * dx)) < weather.groupHeight * 0.35f) { ++clear; break; }
+            }
+            on = now;
+            // Where the drawn waves begin, on the way or a little beside it.
+            bool ahead = false;
+            for (float side = -300.0f; side <= 300.0f; side += 50.0f)
+            {
+                const float ax = x + 1.4f * pace * dx - side * dz, az = z + 1.4f * pace * dz + side * dx, there = at(h, ax, az);
+                if (there <= weather.groupHeight * 0.6f) continue;
+                if (there > weather.groupHeight * 0.95f) white = std::min(white, at(sea.foam(), ax, az));
+                ahead = true;
+            }
+            seen += ahead;
+        }
+        std::cout << "ride " << course << " met " << met << " steps high " << high << " seen " << seen << " white " << white << " slope between " << slope / quiet << '\n';
+        require(met >= 8 && met <= 40, "high waves again and again");
+        require(high < 2400 / 5, "mostly calm water");
+        require(seen > 40, "high waves show ahead of time");
+        require(white > 0.4f && white <= 1.0f, "their tops are white by then");
+        require(clear == met, "there is a way around each");
+        require(slope / quiet < 0.045, "easy water in between");
+    }
 }
