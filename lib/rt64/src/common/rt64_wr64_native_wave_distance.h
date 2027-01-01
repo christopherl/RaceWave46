@@ -262,6 +262,15 @@ namespace RT64 {
             }
         }
         if (draw.wr64WaterVertexMask.empty()) draw.wr64WaterVertexMask.assign(count, 0);
+        {   // Grow once, not vertex by vertex.
+            const size_t more = count + size_t(3) * extent * (extent + 1) + size_t(12) * extent + 1;
+            draw.posFloats.reserve(more * 3); draw.velFloats.reserve(more * 3); draw.tcFloats.reserve(more * 2); draw.tcVelFloats.reserve(more * 2);
+            draw.normColBytes.reserve(more * 4); draw.viewProjIndices.reserve(more); draw.worldIndices.reserve(more); draw.fogIndices.reserve(more);
+            draw.lightIndices.reserve(more); draw.lightCounts.reserve(more); draw.lookAtIndices.reserve(more); draw.vertexSegmentedAddresses.reserve(more);
+            draw.wr64WaterProducerKeys.reserve(more); draw.wr64WaterVertexMask.reserve(more); draw.wr64WaterFieldInfo.reserve(more * 4);
+            draw.wr64WaterFieldPrevPosShiftX.reserve(more); draw.wr64WaterFieldPrevTcShiftZ.reserve(more);
+            ocean.cells.reserve(more - count); faces.reserve(size_t(18) * extent * extent + size_t(72) * extent);
+        }
         const auto place = [&](uint32_t v, int32_t q, int32_t r) {
             // Interior cells keep the exact native height.
             if (wr64OceanRing(q, r) > rings - 5) draw.posFloats[v * 3 + 1] = float(ocean.tide) + field->at(q, r);

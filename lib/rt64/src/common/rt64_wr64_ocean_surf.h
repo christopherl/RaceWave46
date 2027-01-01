@@ -122,7 +122,8 @@ namespace RT64 {
         double nextGroup_ = 7.0;
 
         struct Roller { bool active = false, met = false; double start = 0.0; float x = 0, z = 0, dx = 0, dz = 0, height = 0, wave = 0, wide = 0, speed = 0; };
-        static constexpr float RollerLife = 10.0f, RollerRise = 2.0f, RollerMeets = 2.8f, RollerDue = 5.5f;
+        static constexpr float RollerLife = 14.0f, RollerRise = 1.8f, RollerMeets = 5.2f, RollerDue = 5.5f;
+        static constexpr float RollerNotice = 3.6f; // Seconds to decide whether to go around or over it.
         std::array<Roller, 7> rollers_{};
         std::vector<Point> makers_;    // Where the game raises high waves of its own.
         Point player_{}, course_{};    // Where the player is and how fast, units per second.
@@ -132,7 +133,7 @@ namespace RT64 {
         static constexpr float RouteStep = 50.0f;
         std::vector<Spot> route_;      // The way around the course, a point every step.
         std::vector<Point> corners_;   // What it was made from.
-        int met_ = 0;                  // High waves the player came by.
+        int met_ = 0, late_ = 0;                  // High waves the player came by.
         double lastMet_ = 0.0;
         std::vector<float> room_;      // Share of a high wave's height a cell allows.
         std::mt19937 random_{ 64 };
@@ -278,7 +279,7 @@ namespace RT64 {
         }
         // Whether a wave will still be high where the player comes by.
         bool comesBy(const Roller &r, size_t place) const {
-            for (float later = 0.0f; later < 4.6f; later += 0.2f) {
+            for (float later = 0.0f; later < 7.0f; later += 0.2f) {
                 const float age = float(seconds_ - r.start) + later;
                 if (age < RollerRise * 0.8f || age > RollerLife - 1.5f) continue;
                 const Spot spot = expect(later, place);
@@ -342,6 +343,7 @@ namespace RT64 {
                     const float dx = player_[0] - gx, dz = player_[1] - gz;
                     if (std::fabs(dx * r.dx + dz * r.dz) < 200.0f && std::fabs(dz * r.dx - dx * r.dz) < r.wide + 150.0f) {
                         r.met = true; ++met_; lastMet_ = seconds_;
+                        if (age < RollerNotice) ++late_;
                         nextGroup_ = seconds_ + 1.6f * lap() * (weather_.pause + weather_.pauseSpread * uniform());
                     }
                 }
@@ -415,7 +417,7 @@ namespace RT64 {
             surf_.clear();
             seconds_ = 0.0; group_ = {}; nextGroup_ = 7.0; random_.seed(64);
             rollers_ = {}; known_ = false; course_ = {}; bend_ = 0.0f;
-            route_.clear(); corners_.clear(); met_ = 0; lastMet_ = 0.0;
+            route_.clear(); corners_.clear(); met_ = 0; late_ = 0; lastMet_ = 0.0;
         }
 
         // ground(x, z): height of the course there, minus infinity if unknown
@@ -567,6 +569,7 @@ namespace RT64 {
         size_t surfCells() const { return surf_.size(); }
         bool groupActive() const { return group_.active; }
         int rollersMet() const { return met_; }
+        int rollersLate() const { return late_; } // Of these, how many came up all of a sudden.
         int rollersActive() const { return int(std::count_if(rollers_.begin(), rollers_.end(), [](const Roller &r) { return r.active; })); }
         std::shared_ptr<const Wr64OceanFoam> publishable() const {
             auto out = std::make_shared<Wr64OceanFoam>();

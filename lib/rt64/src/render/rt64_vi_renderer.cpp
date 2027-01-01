@@ -2,6 +2,7 @@
 // RT64
 //
 
+#include "common/rt64_wr64_volcano.h"
 #include "common/rt64_wr64_lens.h"
 #include "common/rt64_wr64_rt_settings.h"
 #include "common/rt64_wr64_rain.h"
@@ -213,6 +214,14 @@ namespace RT64 {
                 presentationCropBottom - presentationCropTop
             };
         }
+        if (const float shake = p.outputRegion.enabled || wr64Volcano() <= 0.0f ? 0.0f : wr64QuakeShake(wr64LensClock()); shake > 0.0f) {
+            // A little closer, so that no border shows.
+            const float t = wr64QuakeTime(wr64LensClock()), reach = 0.0055f * shake;
+            const hlslpp::float2 scale = pushConstants.sourceUVScale;
+            const float x = 0.6f * std::sin(t * 71.0f) + 0.4f * std::sin(t * 113.0f + 1.0f), y = 0.6f * std::sin(t * 83.0f + 2.0f) + 0.4f * std::sin(t * 127.0f);
+            pushConstants.sourceUVOffset = pushConstants.sourceUVOffset + scale * hlslpp::float2(reach * (1.0f + 0.7f * x), reach * (1.0f + y));
+            pushConstants.sourceUVScale = scale * (1.0f - 2.0f * reach);
+        }
         pushConstants.gamma = p.vi->gamma();
         const Wr64LensState lens = p.outputRegion.enabled ? Wr64LensState() : wr64LensState(wr64LensClock());
         pushConstants.wr64LensAge = lens.age;
@@ -235,7 +244,7 @@ namespace RT64 {
         const Wr64Grade grade = wr64CourseGrade(lookFade.course);
         pushConstants.wr64Glow = glowTexture != nullptr ? 0.55f * lookLevel * wr64GlowSetting.get(lookFade.course) *
             // Drake Lake's bright sky would lay a veil over its shores.
-            (lookFade.course == 4u ? 1.0f - 0.55f * wr64WaterMoodStrength(4u) : 1.0f) : 0.0f;
+            (lookFade.course == 4u && wr64Volcano() <= 0.0f ? 1.0f - 0.55f * wr64WaterMoodStrength(4u) : 1.0f) : 0.0f;
         pushConstants.wr64Grade = lookLevel * wr64GradeSetting.get(lookFade.course);
         pushConstants.wr64DarkR = grade.dark[0]; pushConstants.wr64DarkG = grade.dark[1]; pushConstants.wr64DarkB = grade.dark[2];
         pushConstants.wr64BrightR = grade.bright[0]; pushConstants.wr64BrightG = grade.bright[1]; pushConstants.wr64BrightB = grade.bright[2];

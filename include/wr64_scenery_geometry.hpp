@@ -10,6 +10,7 @@ struct Vertex {
     std::array<int16_t, 3> position{};
     std::array<int16_t, 2> texcoord{}; // 32 units to a texel.
     std::array<uint8_t, 3> color{};
+    uint8_t fade = 0xFF; // Less is clear, where the model blends.
     uint16_t motion = 0; // In the wind, see rt64_wr64_wind.h.
 };
 using Quad = std::array<Vertex, 4>;

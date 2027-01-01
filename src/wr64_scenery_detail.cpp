@@ -1,10 +1,16 @@
 #include "wr64_scenery_detail.hpp"
 #include "wr64_scenery_geometry.hpp"
+#include "wr64_crater.hpp"
+#include "wr64_basalt_texture.hpp"
+#include "wr64_lava_texture.hpp"
 #include "wr64_city_texture.hpp"
 #include "wr64_harbor_texture.hpp"
 #include "wr64_palm_texture.hpp"
 #include "wr64_tree_texture.hpp"
+#include "common/rt64_wr64_bats.h"
 #include "common/rt64_wr64_lamps.h"
+#include "common/rt64_wr64_volcano.h"
+#include "common/rt64_wr64_lens.h"
 #include "common/rt64_wr64_wind.h"
 #include "librecomp/addresses.hpp"
 #include "recomp.h"
@@ -12,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -97,7 +104,7 @@ void writeVertex(uint8_t* rdram, uint32_t& address, const Vertex& v, uint8_t alp
     const auto pair = [](int a, int b) { return (uint32_t(uint16_t(a)) << 16) | uint16_t(b); };
     put(rdram, address, {pair(v.position[0], v.position[1]), pair(v.position[2], int16_t(v.motion))});
     put(rdram, address, {pair(v.texcoord[0], v.texcoord[1]),
-        (uint32_t(v.color[0]) << 24) | (uint32_t(v.color[1]) << 16) | (uint32_t(v.color[2]) << 8) | alpha});
+        (uint32_t(v.color[0]) << 24) | (uint32_t(v.color[1]) << 16) | (uint32_t(v.color[2]) << 8) | std::min(alpha, v.fade)});
 }
 uint32_t loadCommand(uint32_t vertices) { return 0x04000000u | (vertices << 9) | (vertices * VertexBytes - 1); }
 
@@ -122,7 +129,7 @@ uint32_t room(uint8_t* rdram, size_t bytes) {
 
 // Writes a display list of its own that is skipped while out of sight.
 size_t modelBytes(size_t quads) { return 8 * VertexBytes + 32 + quads * (4 * VertexBytes + 8) + (quads / QuadsPerLoad + 1) * 8; }
-uint32_t model(uint8_t* rdram, uint32_t& cursor, const std::vector<Quad>& quads, uint8_t alpha = 0xFF) {
+uint32_t model(uint8_t* rdram, uint32_t& cursor, const std::vector<Quad>& quads, uint8_t alpha = 0xFF, int margin = 0) {
     std::array<int16_t, 3> low = {32767, 32767, 32767}, high = {-32768, -32768, -32768};
     for (const Quad& quad : quads) for (const Vertex& v : quad) for (uint32_t axis = 0; axis < 3; ++axis) {
         low[axis] = std::min(low[axis], v.position[axis]);
@@ -131,7 +138,7 @@ uint32_t model(uint8_t* rdram, uint32_t& cursor, const std::vector<Quad>& quads,
     const uint32_t box = cursor;
     for (uint32_t i = 0; i < 8; ++i) {
         Vertex v;
-        for (uint32_t axis = 0; axis < 3; ++axis) v.position[axis] = (i >> axis & 1) ? high[axis] : low[axis];
+        for (uint32_t axis = 0; axis < 3; ++axis) v.position[axis] = (i >> axis & 1) ? int16_t(std::min(high[axis] + margin, 32000)) : int16_t(std::max(low[axis] - margin, -32000));
         writeVertex(rdram, cursor, v);
     }
     const uint32_t vertices = cursor;
@@ -158,9 +165,9 @@ uint32_t writePicture(uint8_t* rdram, uint32_t& cursor, const std::array<uint16_
         put(rdram, cursor, {(uint32_t(texels[i]) << 16) | texels[i + 1], (uint32_t(texels[i + 2]) << 16) | texels[i + 3]});
     return picture;
 }
-void usePicture(uint8_t* rdram, uint32_t& cursor, uint32_t picture) {
+void usePicture(uint8_t* rdram, uint32_t& cursor, uint32_t picture, bool repeat = false) {
     for (Command c : {Command{0xBB000001u, 0xFFFFFFFFu}, Command{0xE7000000u, 0}, Command{0xFC127FFFu, 0xFFFFF238u}, Command{0xE8000000u, 0},
-        Command{0xF5102000u, 0x00094260u}, Command{0xF2000000u, 0x000FC07Cu}, Command{0xFD100000u, picture}, Command{0xE8000000u, 0},
+        Command{0xF5102000u, repeat ? 0x00014060u : 0x00094260u}, Command{0xF2000000u, 0x000FC07Cu}, Command{0xFD100000u, picture}, Command{0xE8000000u, 0},
         Command{0xF5100000u, 0x07000000u}, Command{0xE6000000u, 0}, Command{0xF3000000u, 0x077FF080u}}) put(rdram, cursor, c);
 }
 
@@ -933,6 +940,330 @@ void letSway(uint8_t* rdram, uint32_t course, uint32_t bank) {
         }
     }
 }
+// The crater takes the place of its host: the game reads all it knows of a course
+// through tables of pointers, right after the hook that calls this.
+std::vector<std::array<uint32_t, 2>> borrowed; // Entries of the tables and what they were.
+struct SurgeCell { uint32_t index; float along, bar, share; };
+std::vector<SurgeCell> craterCells;
+struct QuakeCell { uint32_t index; float away, share; };
+std::vector<QuakeCell> craterRings; // Cells of the lagoon, and how far they are from the summit.
+// A place where boulders fall, one at a time: seconds since it began, less than zero before.
+struct CraterFall {
+    wr64::crater::Course::Fall data;
+    std::array<uint32_t, 2> matrices{};       // Of the large one and the small one.
+    std::array<std::vector<QuakeCell>, 2> cells; // How far from where either strikes.
+    std::array<float, 2> lengths{};
+    uint32_t walls = 0;
+    float time = -1, high = 0;
+    bool large = false, stands = false;
+};
+std::vector<CraterFall> craterFalls;
+std::vector<wr64::scenery_geometry::Point> craterMiddle;
+float craterQuake = 0, craterQuakeHigh = 0; // Seconds since the last quake began; until the first of a lap less than zero.
+uint32_t craterLate[2]{}; // The commands that say how much of the later lava is seen.
+float craterHeat[2]{}, craterShown = -1; // How much that is, and what the lamps were set to.
+std::vector<RT64::Wr64Lamp> craterLamps[3];
+std::vector<wr64::crater::Course::Steam> craterSteams;
+uint32_t craterLip = 0; // The corners of the gate's lower edge.
+std::vector<int16_t> craterLipHeights;
+std::array<float, 2> craterGateAt{}, craterBarAt{};
+float craterBarRun = 0;
+uint32_t craterFlow = 0, craterFlown = 0; // Where the lava picture is moved along, and how far.
+int craterWait = 0, craterLift = 0, craterDive = 0, craterHeld = 0;
+int craterCarried = 0;                // Steps left to those whom the wave carries over the bar.
+int craterJumped = 0;                 // Steps left to those who have left the ramp.
+float craterRun = 0;                  // The pace they came to the ramp with.
+float craterPace = 0;                 // Of the rider, units a step.
+std::array<float, 2> craterBoat{};    // Where they were a step ago.
+std::vector<std::array<float, 3>> craterSurf; // The way with the waves, and how far along.
+std::vector<float> craterFoam;        // Per cell of the game's water.
+std::vector<std::pair<uint32_t, float>> craterGate, craterBars; // Their walls and how long these are.
+double craterTime = 0;
+int32_t craterLaps = 0;
+using wr64::scenery_detail::cratered;
+uint32_t craterSides = 0; // The walls beside its ramp.
+std::array<wr64::scenery_geometry::Point, 4> craterRamp{};
+void giveBack(uint8_t* rdram) {
+    cratered = false;
+    RT64::wr64Bats.set(nullptr);
+    RT64::wr64VolcanoFury.store(0.0f, std::memory_order_relaxed);
+    RT64::wr64Steams.set({});
+    RT64::wr64Quake(0.0f, 0);
+    for (const auto& [at, value] : borrowed) MEM_W(0, S32(at)) = int32_t(value);
+    borrowed.clear();
+}
+// Turned around an axis and moved, as the game keeps a matrix.
+void writeMatrix(uint8_t* rdram, uint32_t at, const Point& to, float angle, const std::array<float, 2>& axis) {
+    const float c = std::cos(angle), s = std::sin(angle), x = axis[0], z = axis[1], d = 1 - c;
+    const std::array<float, 16> cells{c + x * x * d, z * s, x * z * d, 0, -z * s, c, x * s, 0, x * z * d, -x * s, c + z * z * d, 0, to[0], to[1], to[2], 1};
+    for (uint32_t i = 0; i < 16; i += 2) {
+        const uint32_t a = uint32_t(int32_t(std::lround(cells[i] * 65536.0f))), b = uint32_t(int32_t(std::lround(cells[i + 1] * 65536.0f)));
+        MEM_W(0, S32(at + i * 2)) = int32_t((a & 0xFFFF0000u) | b >> 16);
+        MEM_W(32, S32(at + i * 2)) = int32_t(a << 16 | (b & 0xFFFFu));
+    }
+}
+// Boulders come down before whoever drives there, one at each place in a lap.
+void fallBoulders(uint8_t* rdram, const std::array<float, 2>& boat, int32_t laps, float water, bool racing) {
+    if (craterFalls.empty()) return;
+    const int count = int(craterMiddle.size());
+    int here = 0;
+    float nearest = 1e12f;
+    for (int i = 0; i < count; ++i) {
+        const float x = craterMiddle[size_t(i)][0] - boat[0], z = craterMiddle[size_t(i)][2] - boat[1];
+        if (const float far = x * x + z * z; far < nearest) { nearest = far; here = i; }
+    }
+    for (CraterFall& fall : craterFalls) {
+        const int ahead = (fall.data.at - here + count) % count, lap = laps + (here > fall.data.at ? 1 : 0); // In which one it will be passed.
+        if (fall.time < 0.0f) {
+            // The place behind the start waits for the last lap.
+            if (racing && ahead <= fall.data.ahead && ahead >= fall.data.ahead - 4 && (fall.data.lap < 2 || lap >= 2)) {
+                fall.time = 0; fall.high = wr64::crater::fall_high(lap);
+                fall.large = !fall.stands && lap >= fall.data.lap;
+            }
+        } else {
+            const float before = fall.time;
+            fall.time += 1.0f / 20.0f;
+            if (before < wr64::crater::FallHits && fall.time >= wr64::crater::FallHits) {
+                RT64::wr64Quake(fall.large ? 0.42f : 0.25f, RT64::wr64LensClock());
+                fall.stands = fall.stands || fall.large;
+            }
+            if (fall.time > 8.0f && ahead > 20 && ahead < count - 20) fall.time = -1; // The next one lies ready, unseen.
+        }
+        const auto& data = fall.data;
+        const float x = data.large[0] - data.from[0], z = data.large[2] - data.from[2], far = std::max(std::hypot(x, z), 1.0f);
+        for (size_t k = 0; k < 2; ++k) {
+            const bool large = k == 0, moves = fall.time >= 0.0f && fall.large == large;
+            Point from = data.from;
+            if (!large) { from[0] += (data.small[0] - data.large[0]) * 0.8f; from[1] -= 90.0f; from[2] += (data.small[2] - data.large[2]) * 0.8f; }
+            const float seconds = moves ? fall.time : large && fall.stands ? 60.0f : 0.0f;
+            const Point at = wr64::crater::fall_place(from, large ? data.large : data.small, large, seconds, water);
+            const float turned = std::clamp(seconds - wr64::crater::FallShakes, 0.0f, wr64::crater::FallLasts + 0.3f);
+            writeMatrix(rdram, fall.matrices[k], at, turned * (large ? 2.6f : 4.2f), {z / far, -x / far});
+        }
+        // It stops whoever comes, but never closes around anybody.
+        const bool closed = fall.stands && word(rdram, fall.walls + 0x18) != 0;
+        const bool clear = std::hypot(boat[0] - data.large[0], boat[1] - data.large[2]) > 2.2f * wr64::crater::LargeSize;
+        for (uint32_t k = 0; k < 2; ++k) MEM_W(0x18, S32(fall.walls + k * 32)) = std::bit_cast<int32_t>(fall.stands && (closed || clear) ? fall.lengths[k] : 0.0f);
+    }
+}
+bool placeCrater(uint8_t* rdram, uint32_t bank) {
+    constexpr uint32_t Entry = wr64::crater::Host * 4, Visuals = 0x801C1CD0;
+    const uint32_t bytes = word(rdram, SceneryBytes + Entry);
+    std::array<uint32_t, 4> roots{};
+    for (size_t i = 0; i < roots.size(); ++i) {
+        roots[i] = word(rdram, SceneryRoots[i] + Entry);
+        if ((roots[i] >> 24) != 0x0D || (roots[i] & 0xFFFFFF) + 40 > bytes) return false;
+    }
+    if (bytes > 0x40000u || word(rdram, Visuals) != roots[0]) return false; // The reduced scenery for two players.
+    const wr64::crater::Course course = wr64::crater::build();
+    const auto colony = std::make_shared<const RT64::Wr64Colony>(course.colony);
+    std::vector<Quad> bats;
+    for (size_t i = 0; i < course.roosts.size(); ++i) for (uint32_t k = 0; k < RT64::Wr64BatCorners; ++k) {
+        if (k % 4 == 0) bats.push_back({});
+        auto& v = bats.back()[k % 4];
+        for (size_t axis = 0; axis < 3; ++axis) v.position[axis] = int16_t(std::lround(course.roosts[i][axis]));
+        v.color = k < 16 ? std::array<uint8_t, 3>{uint8_t(k % 4 == 0 ? 30 : 20), 13, 12} : std::array<uint8_t, 3>{34, 22, 19};
+        v.motion = RT64::wr64BatFlag(uint32_t(i), k);
+    }
+    size_t needed = 8192 + 2 * 4096 + modelBytes(bats.size()) + 8 + course.walls.size() * 32 + course.faces.size() * 64 + course.buoys.size() * 8
+        + course.wallGrid.cells.size() * 2 + course.wallGrid.lists.size() + course.faceGrid.cells.size() * 2 + course.faceGrid.lists.size() * 2;
+    for (const auto* groves : {&course.rock, &course.lava, &course.late[0], &course.late[1]}) for (const Grove& grove : *groves) needed += modelBytes(grove.quads.size()) + 8;
+    needed += modelBytes(course.lip.quads.size()) + modelBytes(course.arch.quads.size()) + modelBytes(course.largeBody.quads.size()) + modelBytes(course.smallBody.quads.size()) + modelBytes(course.largeGlow.quads.size()) + modelBytes(course.smallGlow.quads.size()) + course.falls.size() * 384 + 32;
+    uint32_t cursor = room(rdram, needed);
+    if (!cursor) return false;
+
+    const auto start = [&] { return cursor = (cursor + 15) & ~15u; };
+    const auto half = [&](int value) { MEM_H(0, S32(cursor)) = int16_t(value); cursor += 2; };
+    const auto whole = [&](int32_t value) { MEM_W(0, S32(cursor)) = value; cursor += 4; };
+    const auto real = [&](float value) { whole(std::bit_cast<int32_t>(value)); };
+    const auto lend = [&](uint32_t table, uint32_t value) {
+        borrowed.push_back({table + Entry, word(rdram, table + Entry)});
+        MEM_W(0, S32(table + Entry)) = int32_t(value);
+    };
+    const uint32_t wallHeader = start();
+    for (int32_t value : course.wallGrid.header) whole(value);
+    const uint32_t walls = start();
+    for (int i = 0; i < 8; ++i) whole(0); // They count from one.
+    for (const auto& wall : course.walls) for (float value : wall.values) real(value);
+    craterRamp = course.ramp;
+    craterBars.clear(); craterGate.clear(); craterWait = 0; craterLift = 0; craterDive = 0; craterHeld = 0; craterJumped = 0; craterCarried = 0; craterRun = 0; craterPace = 0; craterCells.clear(); craterTime = 0; craterLaps = 0;
+    for (const auto& channel : course.channels) {
+        const float bar = channel.run[size_t(channel.bar)];
+        auto& bars = channel.gate ? craterGate : craterBars;
+        for (size_t at : channel.barWalls) bars.push_back({walls + uint32_t(at + 1) * 32, course.walls[at].values[6]});
+        if (channel.gate) { craterGateAt = {channel.way[size_t(channel.bar)][0], channel.way[size_t(channel.bar)][2]}; continue; } // No waves there.
+        craterBarRun = bar; craterSurf.clear();
+        // From well before it on, where nobody sees the waves yet, they fall in step.
+        float before = 0;
+        for (int i = channel.first; i > channel.first - 8; --i) {
+            const auto count = int(course.middle.size());
+            const auto &a = course.middle[size_t((i - 1 + count) % count)], &b = course.middle[size_t((i + count) % count)];
+            before -= std::hypot(b[0] - a[0], b[2] - a[2]);
+            craterSurf.insert(craterSurf.begin(), {a[0], a[2], before});
+        }
+        for (size_t i = 0; i < channel.way.size(); ++i) craterSurf.push_back({channel.way[i][0], channel.way[i][2], channel.run[i]});
+        craterBarAt = {channel.way[size_t(channel.bar)][0], channel.way[size_t(channel.bar)][2]};
+        // Cells of the water in it, and how far along.
+        for (int row = -160; row <= 160; ++row) for (int column = -220; column <= 220; ++column) {
+            const float x = 64.0f * float(column) - 32.0f * float(row), z = 55.42562584f * float(row);
+            float nearest = 1e9f, along = 0;
+            for (size_t i = 0; i + 1 < channel.way.size(); ++i) {
+                const auto &a = channel.way[i], &b = channel.way[i + 1];
+                const float dx = b[0] - a[0], dz = b[2] - a[2], t = std::clamp(((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz), 0.0f, 1.0f);
+                const float far = std::hypot(x - a[0] - dx * t, z - a[2] - dz * t);
+                if (far < nearest) { nearest = far; along = channel.run[i] + (channel.run[i + 1] - channel.run[i]) * t; }
+            }
+            // Beside the way back to the lap no rock hides where they end: there they run out.
+            const auto& exit = channel.exit;
+            const bool aside = std::hypot(x - 0.5f * (exit[0][0] + exit[2][0]), z - 0.5f * (exit[0][2] + exit[2][2])) < 420.0f;
+            const float share = std::clamp(aside ? (channel.wide * 0.5f + 320.0f - nearest) / 300.0f : (channel.wide * 0.5f + 110.0f - nearest) / 90.0f, 0.0f, 1.0f);
+            if (share <= 0.0f || along > bar + 500.0f) continue;
+            const int low = column & 127;
+            craterCells.push_back({uint32_t((((row + column - low) % 384) + 384) % 384 * 128 + low), along, bar, share});
+        }
+    }
+    craterFalls.clear(); craterMiddle = course.middle;
+    for (const auto& data : course.falls) {
+        CraterFall fall;
+        fall.data = data; fall.walls = walls + uint32_t(data.wall + 1) * 32;
+        for (size_t k = 0; k < 2; ++k) fall.lengths[k] = course.walls[data.wall + k].values[6];
+        craterFalls.push_back(std::move(fall));
+    }
+    // Waves of a quake cross the whole lagoon but the short cuts, which have rules of their own.
+    craterRings.clear(); craterQuake = 0; craterQuakeHigh = 0;
+    for (int row = -130; row <= 130; ++row) for (int column = -190; column <= 190; ++column) {
+        const float x = 64.0f * float(column) - 32.0f * float(row), z = 55.42562584f * float(row);
+        const float away = std::hypot(x - RT64::Wr64VolcanoSummit[0], z - RT64::Wr64VolcanoSummit[2]);
+        if (away < 2600.0f || away > 6900.0f) continue;
+        float share = 1;
+        for (const auto& channel : course.channels) for (size_t i = 0; i + 1 < channel.way.size(); ++i) {
+            const auto &a = channel.way[i], &b = channel.way[i + 1];
+            const float dx = b[0] - a[0], dz = b[2] - a[2], t = std::clamp(((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz), 0.0f, 1.0f);
+            share = std::min(share, std::clamp((std::hypot(x - a[0] - dx * t, z - a[2] - dz * t) - channel.wide * 0.5f) / 320.0f, 0.0f, 1.0f));
+        }
+        if (share <= 0.0f) continue;
+        const int low = column & 127;
+        for (CraterFall& fall : craterFalls) for (size_t k = 0; k < 2; ++k) {
+            const auto& at = k ? fall.data.small : fall.data.large;
+            if (const float from = std::hypot(x - at[0], z - at[2]); from < wr64::crater::FallReach)
+                fall.cells[k].push_back({uint32_t((((row + column - low) % 384) + 384) % 384 * 128 + low), from, share * share * (3 - 2 * share)});
+        }
+        craterRings.push_back({uint32_t((((row + column - low) % 384) + 384) % 384 * 128 + low), away, share * share * (3 - 2 * share)});
+    }
+    craterSides = walls + uint32_t(course.walls.size() - 2) * 32; // One before the first is empty.
+    const uint32_t wallLists = start();
+    for (uint8_t value : course.wallGrid.lists) { MEM_B(0, S32(cursor)) = int8_t(value); ++cursor; }
+    const uint32_t wallCells = start();
+    for (int16_t value : course.wallGrid.cells) half(value);
+    const uint32_t faceHeader = start();
+    for (int32_t value : course.faceGrid.header) whole(value);
+    const uint32_t faces = start();
+    for (const auto& face : course.faces) for (float value : face.values) real(value);
+    const uint32_t faceLists = start();
+    for (uint16_t value : course.faceGrid.lists) half(value);
+    const uint32_t faceCells = start();
+    for (uint16_t value : course.faceGrid.cells) half(value);
+    const uint32_t buoys = start();
+    for (const auto& buoy : course.buoys) for (int16_t value : buoy.values) half(value);
+    const uint32_t nothing = cursor; // Ends any list of the game.
+    for (int i = 0; i < 32; ++i) half(-1);
+
+    // For one player and for two.
+    for (uint32_t table : {0x800D699Cu, 0x800D6A5Cu}) lend(table, wallHeader);
+    for (uint32_t table : {0x800D69CCu, 0x800D6A8Cu}) lend(table, walls);
+    for (uint32_t table : {0x800D69FCu, 0x800D6ABCu}) lend(table, wallLists);
+    for (uint32_t table : {0x800D6A2Cu, 0x800D6AECu}) lend(table, wallCells);
+    for (uint32_t table : {0x800D6B1Cu, 0x800D6BDCu}) lend(table, faceHeader);
+    for (uint32_t table : {0x800D6B4Cu, 0x800D6C0Cu}) lend(table, faces);
+    for (uint32_t table : {0x800D6B7Cu, 0x800D6C3Cu}) lend(table, faceLists);
+    for (uint32_t table : {0x800D6BACu, 0x800D6C6Cu}) lend(table, faceCells);
+    // By difficulty; each has up to three ways that the game picks from.
+    for (uint32_t table = 0x800D6334; table <= 0x800D64EC; table += 0x28)
+        if (word(rdram, table + Entry) != 0) lend(table, buoys);
+    for (uint32_t table = 0x800D6654; table <= 0x800D6884; table += 0x28) lend(table, nothing); // Ramps, birds and rings of the host.
+
+    // Clear, red air instead of the mist of the lake: colors and distances of
+    // the fog on scenery, buoys and water, in the game's table of all courses
+    // and the two copies it works with.
+    struct Air { uint32_t at; int32_t value; };
+    constexpr std::array Airs = {Air{0x48, 92}, Air{0x4C, 42}, Air{0x50, 33}, Air{0x58, 92}, Air{0x5C, 42}, Air{0x60, 33}, Air{0x68, 92}, Air{0x6C, 42}, Air{0x70, 33},
+        Air{0x78, 996}, Air{0x7C, 1000}, Air{0x80, 996}, Air{0x84, 1000}, Air{0x88, 92}, Air{0x8C, 42}, Air{0x90, 33}, Air{0x98, 990}, Air{0x9C, 1000}, Air{0xA0, 400}, Air{0xA4, 6000}};
+    constexpr uint32_t Climate = 0x800D9964 + wr64::crater::Host * 0x110;
+    for (const Air& air : Airs) {
+        const int32_t before = int32_t(word(rdram, Climate + air.at));
+        borrowed.push_back({Climate + air.at, uint32_t(before)});
+        for (uint32_t live : {0x801CB058u, 0x801CB168u})
+            if (int32_t(word(rdram, live + air.at)) == before) MEM_W(0, S32(live + air.at)) = air.value;
+        MEM_W(0, S32(Climate + air.at)) = air.value;
+    }
+
+    start();
+    std::vector<uint32_t> rock, lava, late[2];
+    for (const Grove& grove : course.rock) rock.push_back(model(rdram, cursor, grove.quads));
+    for (const Grove& grove : course.lava) lava.push_back(model(rdram, cursor, grove.quads));
+    for (size_t i = 0; i < 2; ++i) for (const Grove& grove : course.late[i]) late[i].push_back(model(rdram, cursor, grove.quads));
+    craterLip = cursor + 8 * VertexBytes; craterLipHeights.clear();
+    for (const Quad& quad : course.lip.quads) for (const auto& v : quad) craterLipHeights.push_back(v.position[1]);
+    const size_t closed = rock.size() - 1; // From here on seen from outside only.
+    rock.push_back(model(rdram, cursor, course.lip.quads, 0xFF, 160));
+    rock.push_back(model(rdram, cursor, course.arch.quads));
+    const std::array<uint32_t, 2> bodies{model(rdram, cursor, course.largeBody.quads), model(rdram, cursor, course.smallBody.quads)}, embers{model(rdram, cursor, course.largeGlow.quads), model(rdram, cursor, course.smallGlow.quads)};
+    start();
+    for (CraterFall& fall : craterFalls) for (uint32_t& matrix : fall.matrices) { matrix = cursor; cursor += 64; }
+    const uint32_t colonies = bats.empty() ? 0 : model(rdram, cursor, bats, 0, 9000); // They fly far; always looked at.
+    RT64::wr64Bats.set(colony);
+    const uint32_t picture = writePicture(rdram, cursor, wr64::crater::BasaltTexels), molten = writePicture(rdram, cursor, wr64::crater::LavaTexels), scenery = cursor;
+    put(rdram, cursor, {0xE7000000u, 0});
+    put(rdram, cursor, {0xB6000000u, 0x00023000u}); // The models bring their own light and have two sides.
+    usePicture(rdram, cursor, picture, true);
+    // Boulders that move, each known to the renderer by a number of its own, so that it glides between two steps.
+    uint32_t number = 0x57E00000u;
+    const auto drawBoulders = [&](const std::array<uint32_t, 2>& bodies) { for (const CraterFall& fall : craterFalls) for (size_t k = 0; k < 2; ++k)
+        for (Command c : {Command{0x6400000Cu, number++}, Command{(1u << 3) | (1u << 5) | (1u << 7) | (1u << 9) | (1u << 11) | (1u << 13) | (1u << 15) | (2u << 24) | 1u, 0},
+            Command{0x01040040u, fall.matrices[k]}, Command{0x06000000u, bodies[k]}, Command{0xBD000000u, 0}, Command{0x6400000Du, 1}}) put(rdram, cursor, c); };
+    drawBoulders(bodies);
+    for (uint32_t list : rock) {
+        if (list == rock[closed]) put(rdram, cursor, {0xB7000000u, 0x00002000u});
+        put(rdram, cursor, {0x06000000u, list});
+    }
+    put(rdram, cursor, {0xB6000000u, 0x00002000u});
+    put(rdram, cursor, {0xB6000000u, 0x00010000u}); // No fog.
+    put(rdram, cursor, {0xE7000000u, 0});
+    put(rdram, cursor, {0xFCEFFFFFu, 0xFFFE793Cu}); // Only the color of the corners: a lamp to the shader.
+    if (colonies) put(rdram, cursor, {0x06000000u, colonies});
+    // Lava shines by itself; its soft rim blends into the rock.
+    usePicture(rdram, cursor, molten, true);
+    craterFlow = cursor;
+    for (Command c : {Command{0xF2000000u, 0x000FC07Cu}, Command{0xFC127E24u, 0xFFFFF3F9u}, Command{0xBA001402u, 0}, Command{0xB900031Du, 0x005049D8u}}) put(rdram, cursor, c);
+    for (uint32_t list : lava) put(rdram, cursor, {0x06000000u, list});
+    drawBoulders(embers);
+    // The later streams appear lap by lap: their picture times one alpha for all.
+    put(rdram, cursor, {0xE7000000u, 0});
+    put(rdram, cursor, {0xFC121624u, 0xFF2FFFFFu});
+    for (size_t i = 0; i < 2; ++i) {
+        craterLate[i] = cursor; craterHeat[i] = 0;
+        put(rdram, cursor, {0xFA000000u, 0xFFFFFF00u});
+        for (uint32_t list : late[i]) put(rdram, cursor, {0x06000000u, list});
+        put(rdram, cursor, {0xE7000000u, 0});
+    }
+    put(rdram, cursor, {0xE7000000u, 0});
+    put(rdram, cursor, {0xB7000000u, 0x00032000u});
+    put(rdram, cursor, {0xB8000000u, 0});
+    arena.cursor = cursor;
+    lead(rdram, bank + (roots[0] & 0xFFFFFF), scenery);
+    for (size_t i = 1; i < roots.size(); ++i) {
+        uint32_t at = bank + (roots[i] & 0xFFFFFF);
+        put(rdram, at, {0xB8000000u, 0});
+    }
+    const auto take = [](std::vector<RT64::Wr64Lamp>& to, const std::vector<Lamp>& from) {
+        to.clear();
+        for (const Lamp& lamp : from) to.push_back({lamp.at, lamp.color, {lamp.outward[0], lamp.outward[2]}});
+    };
+    take(craterLamps[0], course.lamps); take(craterLamps[1], course.lateLamps[0]); take(craterLamps[2], course.lateLamps[1]);
+    craterShown = -1; craterSteams = course.steams;
+    RT64::wr64Lamps.set(craterLamps[0]);
+    return true;
+}
 }
 
 namespace wr64::scenery_detail {
@@ -951,6 +1282,15 @@ void course_loaded(uint8_t* rdram) {
     RT64::wr64Lamps.set({});
     overWater.store(0, std::memory_order_relaxed);
     restoreColumns(rdram);
+    giveBack(rdram);
+    if (course == wr64::crater::Host && wr64::crater::selected.load(std::memory_order_relaxed)) {
+        arena.cursor = 0;
+        if ((cratered = placeCrater(rdram, bank))) {
+            RT64::wr64VolcanoFury.store(1.0f, std::memory_order_relaxed);
+            return;
+        }
+        wr64::crater::selected.store(false, std::memory_order_relaxed); // Then it is Drake Lake, times and all.
+    }
     if (sways(course)) letSway(rdram, course, bank);
     if (!available(course) || !selected[course].load(std::memory_order_relaxed)) return;
     arena.cursor = 0;
@@ -960,5 +1300,201 @@ void course_loaded(uint8_t* rdram) {
     if (course == 5) portBlue(rdram, bank);
     if (course == 6) twilightCity(rdram, bank);
 }
-void forget() { arena = {}; columns.clear(); RT64::wr64Lamps.set({}); overWater.store(0, std::memory_order_relaxed); }
+void step(uint8_t* rdram) {
+    // From lap to lap it gets worse. The tide as the game does it on its island:
+    // in a race, one unit a step, buoys with it.
+    constexpr uint32_t Tide = 0x80192458, Player = 0x800D48DC, Racers = 0x801C2938, RacerBytes = 0x378, Racing = 0x801CE648;
+    constexpr uint32_t Buoys = 0x801BB138, BuoyCount = 0x801BC938, BuoyBytes = 0x18;
+    if (!cratered || word(rdram, CourseNumber) != wr64::crater::Host) return;
+    const uint32_t player = word(rdram, Player);
+    // The game counts the lap a racer is on, from one.
+    const int32_t laps = word(rdram, Racing) == 0 || player >= 4 ? 0 : int32_t(word(rdram, Racers + player * RacerBytes)) - 1;
+    if (const int32_t now = int32_t(word(rdram, Tide)); now > wr64::crater::tide(laps)) {
+        MEM_W(0, S32(Tide)) = now - 1;
+        const uint32_t count = std::min(word(rdram, BuoyCount), 256u);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t at = Buoys + i * BuoyBytes;
+            if (word(rdram, at + 0x10) != 5) MEM_W(4, S32(at)) = std::bit_cast<int32_t>(float(now - 1));
+        }
+    }
+    if (const auto colony = RT64::wr64Bats.get()) {
+        constexpr uint32_t Boat = 0x80192690;
+        const float x = std::bit_cast<float>(word(rdram, Boat + 0x90)), z = std::bit_cast<float>(word(rdram, Boat + 0x98));
+        for (uint32_t i = 0; i < colony->bats.size(); ++i) {
+            const auto& bat = colony->bats[i];
+            const auto& flight = colony->flights[bat.flight];
+            const size_t at = std::min(size_t(std::lower_bound(flight.run.begin(), flight.run.end(), bat.along) - flight.run.begin()), flight.way.size() - 1);
+            RT64::wr64Bats.approach(i, std::hypot(flight.way[at][0] - x, flight.way[at][1] - z));
+        }
+    }
+    const std::array<float, 2> boat{std::bit_cast<float>(word(rdram, 0x80192690 + 0x90)), std::bit_cast<float>(word(rdram, 0x80192690 + 0x98))};
+    if (laps < craterLaps) for (CraterFall& fall : craterFalls) { fall.time = -1; fall.large = fall.stands = false; } // Another race.
+    fallBoulders(rdram, boat, laps, float(int32_t(word(rdram, Tide))), word(rdram, Racing) == 3);
+    craterLaps = laps;
+    {
+        const float moved = std::hypot(boat[0] - craterBoat[0], boat[1] - craterBoat[1]);
+        craterBoat = boat;
+        craterPace = moved > 200.0f ? 0.0f : craterPace + (moved - craterPace) * 0.2f;
+        // How far the rider is along the way with the waves, or before it on the lap.
+        float along = -1e9f, nearest = 420.0f;
+        for (const auto& p : craterSurf) if (const float far = std::hypot(p[0] - boat[0], p[1] - boat[1]); far < nearest) { nearest = far; along = p[2]; }
+        double rate = 1.0;
+        if (!craterSurf.empty() && along > -1e8f) {
+            // Between two points of it, as far as it goes from the nearest.
+            const auto at = std::find_if(craterSurf.begin(), craterSurf.end(), [&](const auto& p) { return p[2] >= along; });
+            const auto next = at + 1 == craterSurf.end() ? at : at + 1, last = at == craterSurf.begin() ? at : at - 1;
+            const float x = (*next)[0] - (*last)[0], z = (*next)[1] - (*last)[1], l = std::max(std::hypot(x, z), 1.0f);
+            along += ((boat[0] - (*at)[0]) * x + (boat[1] - (*at)[1]) * z) / l;
+            rate = wr64::crater::surge_rate(craterTime, along, craterPace * 20.0f, craterBarRun);
+        }
+        craterTime = std::fmod(craterTime + rate / 20.0, 3600.0 * wr64::crater::SurgeEvery);
+    }
+    // Lava creeps down, a quarter of a texel each step.
+    if (craterFlow) {
+        craterFlown = (craterFlown + 1) % 3840;
+        MEM_W(0, S32(craterFlow)) = int32_t(0xF2000000u | craterFlown << 12);
+        MEM_W(4, S32(craterFlow)) = int32_t((craterFlown + 0xFC) << 12 | 0x7C);
+    }
+    // With the laps more lava breaks open, brighter, with more steam.
+    float shown = 0;
+    for (size_t i = 0; i < 2; ++i) if (craterLate[i]) {
+        craterHeat[i] = std::clamp(craterHeat[i] + (laps > int32_t(i) ? 0.0125f : -0.05f), 0.0f, 1.0f);
+        MEM_W(4, S32(craterLate[i])) = int32_t(0xFFFFFF00u | uint32_t(std::lround(craterHeat[i] * 255.0f)));
+        shown += craterHeat[i];
+    }
+    if (shown = std::round(shown * 20.0f) / 20.0f; shown != craterShown) {
+        craterShown = shown;
+        std::vector<RT64::Wr64Lamp> lamps;
+        for (size_t i = 0; i < 3; ++i) if (const float heat = i ? craterHeat[i - 1] : 1.0f; heat > 0.0f) for (RT64::Wr64Lamp lamp : craterLamps[i]) {
+            for (float& c : lamp.color) c *= heat * (1.0f + 0.18f * shown);
+            lamps.push_back(lamp);
+        }
+        RT64::wr64Lamps.set(std::move(lamps));
+    }
+    {
+        const float water = float(int32_t(word(rdram, Tide))), sunk = std::clamp(water / float(wr64::crater::tide(99)), 0.0f, 1.0f);
+        std::vector<RT64::Wr64Steam> steams;
+        for (const auto& steam : craterSteams) {
+            const float much = (steam.lap ? craterHeat[steam.lap - 1] : 1.0f) * (0.75f + 0.125f * shown);
+            if (much > 0.0f) steams.push_back({steam.high[0] + (steam.low[0] - steam.high[0]) * sunk, water, steam.high[2] + (steam.low[2] - steam.high[2]) * sunk, much});
+        }
+        for (const CraterFall& fall : craterFalls) if (const float after = fall.time - wr64::crater::FallHits; after > 0.0f && after < 3.0f) {
+            const auto& at = fall.large ? fall.data.large : fall.data.small; // Hot from the mountain.
+            steams.push_back({at[0], water, at[2], (fall.large ? 1.5f : 1.0f) * std::min(after / 0.2f, 1.0f) * std::min((3.0f - after) / 2.0f, 1.0f)});
+        }
+        for (const CraterFall& fall : craterFalls) if (fall.time > 0.0f && fall.time < 2.2f) // Dust where it breaks loose.
+            steams.push_back({fall.data.from[0], fall.data.from[1] - 60.0f, fall.data.from[2], 0.9f * std::min(fall.time / 0.3f, 1.0f) * std::min((2.2f - fall.time) / 1.2f, 1.0f)});
+        RT64::wr64Steams.set(std::move(steams));
+    }
+    // It quakes: the picture shakes, and a wave runs outward from the volcano.
+    if (const wr64::crater::Quake quake = wr64::crater::quake(laps); quake.high > 0.0f) {
+        if (craterQuakeHigh <= 0.0f) { craterQuakeHigh = quake.high; craterQuake = -wr64::crater::QuakeFirst; }
+        const float before = craterQuake;
+        craterQuake += 1.0f / 20.0f;
+        if (craterQuake >= quake.every) { craterQuake -= quake.every; craterQuakeHigh = quake.high; }
+        if (craterQuake >= 0.0f && (before < 0.0f || craterQuake < before)) RT64::wr64Quake(quake.high / wr64::crater::quake(99).high, RT64::wr64LensClock());
+    } else { craterQuake = 0; craterQuakeHigh = 0; }
+    // The bar holds whoever is not lifted over it.
+    const bool before = std::hypot(std::bit_cast<float>(word(rdram, 0x80192690 + 0x90)) - craterBarAt[0], std::bit_cast<float>(word(rdram, 0x80192690 + 0x98)) - craterBarAt[1]) < 330.0f;
+    craterHeld = before ? craterHeld + 1 : 0;
+    const float height = std::bit_cast<float>(word(rdram, 0x80192690 + 0x94));
+    if (before && wr64::crater::surge(craterBarRun, craterBarRun, craterTime, laps) > wr64::crater::CarryShare * wr64::crater::surge_crest(laps)) craterCarried = wr64::crater::CarrySteps;
+    else craterCarried = before ? std::max(craterCarried - 1, 0) : 0;
+    const bool over = craterCarried > 0 || wr64::crater::clears(height, craterHeld);
+    if (craterCarried > 0) { // Up along with the crest, over the top of the rock.
+        const float away = std::hypot(boat[0] - craterBarAt[0], boat[1] - craterBarAt[1]);
+        const float goal = wr64::crater::BarTop + 16.0f - 0.9f * std::max(away - 150.0f, 0.0f);
+        if (height < goal) for (uint32_t k = 0; k < 12; ++k) { // All points of the craft.
+            const uint32_t where = 0x80192690 + 0x94 + k * 0x20;
+            MEM_W(0, S32(where)) = std::bit_cast<int32_t>(std::bit_cast<float>(word(rdram, where)) + std::min(goal - height, 16.0f));
+        }
+    }
+    for (const auto& [at, length] : craterBars) MEM_W(0x18, S32(at)) = std::bit_cast<int32_t>(over ? 0.0f : length);
+    if (!craterGate.empty()) {
+        // It hangs on the water. Before it nobody waits longer than three
+        // seconds: then it lifts, and sinks again behind them.
+        const float water = float(int32_t(word(rdram, Tide)));
+        const float x = std::bit_cast<float>(word(rdram, 0x80192690 + 0x90)), y = std::bit_cast<float>(word(rdram, 0x80192690 + 0x94)), z = std::bit_cast<float>(word(rdram, 0x80192690 + 0x98));
+        const bool here = std::hypot(x - craterGateAt[0], z - craterGateAt[1]) < 420.0f;
+        craterWait = here ? craterWait + 1 : 0;
+        craterLift = std::clamp(craterLift + (craterWait > 60 ? 4 : -4), 0, int(wr64::crater::LipHigh));
+        craterDive = here && wr64::crater::dives(y, water) ? wr64::crater::DiveSteps : std::max(craterDive - 1, 0);
+        // Who comes over the ramp with speed is taken under the rock.
+        const float ex = 0.5f * (craterRamp[2][0] + craterRamp[3][0]), ez = 0.5f * (craterRamp[2][2] + craterRamp[3][2]), gate = std::max(std::hypot(craterGateAt[0] - ex, craterGateAt[1] - ez), 1.0f);
+        const float wx = (craterGateAt[0] - ex) / gate, wz = (craterGateAt[1] - ez) / gate, past = (x - ex) * wx + (z - ez) * wz, beside = std::fabs((x - ex) * wz - (z - ez) * wx);
+        // The higher the ramp stands out of the water, the more speed it would
+        // cost, and under water a craft all but stops: who comes with some
+        // keeps it over the ramp and under the rock. A craft is twelve points,
+        // each with a place and a speed, in a fifth of what a step moves.
+        constexpr uint32_t Points = 0x80192690 + 0x90, PointBytes = 0x20, PointCount = 12;
+        const auto each = [&](uint32_t field, float more) {
+            for (uint32_t k = 0; k < PointCount; ++k) {
+                const uint32_t where = Points + k * PointBytes + field;
+                MEM_W(0, S32(where)) = std::bit_cast<int32_t>(std::bit_cast<float>(word(rdram, where)) + more);
+            }
+        };
+        const float behind = gate + wr64::crater::DiveBehind;
+        if (past < -780.0f) craterRun = past > -1100.0f && beside < 300.0f ? std::max(craterPace, craterRun) : 0;
+        else if (past > behind + 150.0f || beside > 420.0f || craterPace < 8.0f) craterRun = 0;
+        if (craterRun > wr64::crater::DivePace && past > -780.0f) {
+            float along = 0;
+            for (uint32_t k = 0; k < PointCount; ++k) along += (std::bit_cast<float>(word(rdram, Points + k * PointBytes + 0xC)) * wx + std::bit_cast<float>(word(rdram, Points + k * PointBytes + 0x14)) * wz) / float(PointCount);
+            if (const float less = std::clamp(craterRun, 40.0f, 52.0f) / 5.0f - along; less > 0.0f) {
+                each(0xC, wx * std::min(less, 4.0f)); each(0x14, wz * std::min(less, 4.0f));
+            }
+        }
+        if (past > -260.0f && past < 0.0f && beside < 300.0f && craterPace > wr64::crater::DivePace) craterJumped = 80;
+        else if (past < -260.0f || past > gate + 2.0f * wr64::crater::DiveBehind || beside > 420.0f) craterJumped = 0;
+        else craterJumped = std::max(craterJumped - 1, 0);
+        if (craterJumped > 0 && past > 0.0f && past < behind)
+            if (const float line = water + wr64::crater::dive_line(past, gate); y > line) {
+                each(4, line - y);
+                if (const float falls = std::bit_cast<float>(word(rdram, Points + 0x10)); falls > -3.0f) each(0x10, -3.0f - falls);
+            }
+        const bool open = craterLift > 85 || craterDive > 0 || craterJumped > 0;
+        for (const auto& [at, length] : craterGate) MEM_W(0x18, S32(at)) = std::bit_cast<int32_t>(open ? 0.0f : length);
+        for (size_t i = 0; i < craterLipHeights.size(); ++i)
+            MEM_H(2, S32(craterLip + uint32_t(i) * VertexBytes)) = int16_t(craterLipHeights[i] + int(water) + craterLift);
+    }
+    const auto sides = wr64::crater::ramp_sides(craterRamp, float(int32_t(word(rdram, Tide))));
+    for (uint32_t i = 0; i < 2; ++i) for (uint32_t k = 0; k < 8; ++k)
+        MEM_W(0, S32(craterSides + i * 32 + k * 4)) = std::bit_cast<int32_t>(sides[i].values[k]);
+    // The host fades from its first set of colors to its second as its mist
+    // lifts. Here the first stays, and smoke changes it, one shade a step.
+    const float fury = RT64::wr64Volcano();
+    RT64::wr64VolcanoFury.store(fury + std::clamp(float(1 + std::clamp(laps, 0, 2)) - fury, -0.01f, 0.01f), std::memory_order_relaxed);
+    const wr64::crater::Smoke smoke = wr64::crater::smoke(laps);
+    for (uint32_t live : {0x801CB058u, 0x801CB168u}) {
+        MEM_W(0x108, S32(live)) = 0;
+        for (uint32_t i = 0; i < 3; ++i)
+            for (const auto& [at, goal] : {std::pair{0x18u, smoke.light[i]}, std::pair{0x58u, smoke.air[i]}, std::pair{0x88u, smoke.air[i]}}) {
+                const uint32_t where = live + at + i * 4;
+                const int32_t now = int32_t(word(rdram, where));
+                MEM_W(0, S32(where)) = now + std::clamp(goal - now, -1, 1);
+            }
+    }
+}
+bool surge(std::vector<float>& cells) {
+    if (!cratered || craterCells.empty()) return false;
+    cells.assign(128 * 384, 0.0f);
+    craterFoam.assign(cells.size(), 0.0f);
+    // A crest is white, so that it shows from afar.
+    const auto add = [&](size_t index, float share, float wave, float high) {
+        cells[index] += share * wave;
+        const float t = std::clamp((wave / high - 0.62f) / 0.30f, 0.0f, 1.0f);
+        craterFoam[index] = std::max(craterFoam[index], share * t * t * (3.0f - 2.0f * t) * std::min(high / 40.0f, 1.0f));
+    };
+    for (const auto& cell : craterCells) add(cell.index, cell.share, wr64::crater::surge(cell.along, cell.bar, craterTime, craterLaps), wr64::crater::surge_crest(craterLaps));
+    if (craterQuakeHigh > 0.0f && craterQuake > 0.0f && craterQuake < wr64::crater::QuakeLasts)
+        for (const auto& cell : craterRings) add(cell.index, cell.share, wr64::crater::quake_wave(cell.away, craterQuake, craterQuakeHigh), craterQuakeHigh);
+    for (const CraterFall& fall : craterFalls) if (const float after = fall.time - wr64::crater::FallHits; after > 0.0f && after < 5.0f)
+        for (const auto& cell : fall.cells[fall.large ? 0 : 1]) {
+            add(cell.index, cell.share, wr64::crater::fall_wave(cell.away, after, fall.high), fall.high);
+            // And churned water where it struck.
+            if (cell.away < 380.0f) craterFoam[cell.index] = std::max(craterFoam[cell.index], std::min(after / 0.15f, 1.0f) * std::clamp((3.2f - after) / 2.2f, 0.0f, 1.0f) * std::clamp((380.0f - cell.away) / 120.0f, 0.0f, 1.0f));
+        }
+    return true;
+}
+const std::vector<float>& surge_foam() { return craterFoam; }
+void forget() { cratered = false; RT64::wr64Bats.set(nullptr); RT64::wr64Steams.set({}); RT64::wr64Quake(0.0f, 0); RT64::wr64VolcanoFury.store(0.0f, std::memory_order_relaxed); arena = {}; columns.clear(); borrowed.clear(); RT64::wr64Lamps.set({}); overWater.store(0, std::memory_order_relaxed); }
 }

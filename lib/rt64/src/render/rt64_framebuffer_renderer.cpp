@@ -2,6 +2,7 @@
 // RT64
 //
 
+#include "common/rt64_wr64_volcano.h"
 #include "common/rt64_wr64_gloss.h"
 #include "common/rt64_wr64_relief.h"
 #include "common/rt64_wr64_shafts.h"
@@ -2458,7 +2459,7 @@ namespace RT64 {
                 auto &clock = wr64VolumeClouds.clock;
                 const uint32_t course = p.curWorkload->wr64RtCourse, kind = p.curWorkload->wr64VolumeClouds;
                 clock.advance(wr64LensClock(), kind * 16 + course);
-                fbParams.wr64CloudShown = clock.shown ? float(kind) : 0.0f;
+                fbParams.wr64CloudShown = !clock.shown ? 0.0f : kind == 3 ? 0.5f : float(kind);
                 fbParams.wr64CloudBlend = clock.blend;
                 const float older = clock.age(clock.older), newer = clock.age(clock.newer);
                 fbParams.wr64CloudDrift = { float(clock.WindX) * older, float(clock.WindZ) * older, float(clock.WindX) * newer, float(clock.WindZ) * newer };
@@ -2471,6 +2472,16 @@ namespace RT64 {
                     fbParams.wr64CloudLit = { look.lit[0], look.lit[1], look.lit[2], 0.0f };
                     fbParams.wr64CloudShade = { look.shade[0], look.shade[1], look.shade[2], 0.0f };
                     fbParams.wr64CloudSun = hlslpp::float4(wr64TowardSun(skyView), 0.0f);
+                }
+                else if (kind == 3) {
+                    const float fury = wr64Volcano();
+                    const auto sky = wr64VolcanoSky(fury);
+                    fbParams.wr64CloudShape = { 0.0f, std::max(fury, 1.0f), 0.0f, 0.0f };
+                    fbParams.wr64CloudLit = { sky.low[0], sky.low[1], sky.low[2], float(double(wr64LensClock() % 3600000u) / 1000.0) };
+                    fbParams.wr64CloudShade = { sky.high[0], sky.high[1], sky.high[2], 0.0f };
+                    const hlslpp::float3 way = hlslpp::float3(Wr64VolcanoSummit[0], Wr64VolcanoSummit[1], Wr64VolcanoSummit[2]) - hlslpp::inverse(draw.modViewTransforms[skyView])[3].xyz;
+                    const float reach = std::max(float(hlslpp::length(way)), 1.0f);
+                    fbParams.wr64CloudSun = hlslpp::float4(way / reach, 480.0f / reach);
                 }
             }
         }
@@ -2487,7 +2498,7 @@ namespace RT64 {
                     p.fbStorage->colorTarget->multisampling, p.fbStorage->colorTarget->format);
                 wr64GlossFramebuffer = framebufferCount;
                 const hlslpp::float3 eye = hlslpp::inverse(draw.modViewTransforms[skyView])[3].xyz;
-                const auto scene = wr64GlossScene(glossCourse);
+                const auto scene = wr64Volcano() > 0.0f ? Wr64VolcanoGloss : wr64GlossScene(glossCourse);
                 fbParams.wr64GlossEye = hlslpp::float4(eye, gloss);
                 float x = 0.45f, y = 1.0f, z = 0.30f;
                 const auto &light = p.curWorkload->wr64RtShadowLight;
@@ -2500,7 +2511,8 @@ namespace RT64 {
             }
         }
         fbParams.wr64ShaftEye = { 0.0f, 0.0f, 0.0f, 0.0f };
-        const float shafts = glossCourse < Wr64CourseCount ? wr64ShaftSetting.get(glossCourse) : 0.0f;
+        // The crater's sparks, soot and steam come with them, whatever Drake Lake, whose place it takes, is set to.
+        const float shafts = wr64Volcano() > 0.0f ? 1.0f : glossCourse < Wr64CourseCount ? wr64ShaftSetting.get(glossCourse) : 0.0f;
         if (shafts > 0.0f && !p.curWorkload->wr64RtTwoPlayerScope && wr64ShaftFramebuffer == UINT32_MAX && p.fbStorage->colorTarget != nullptr) {
             const DrawData &draw = p.curWorkload->drawData;
             const uint32_t skyView = wr64FindSkyView();
@@ -2510,7 +2522,7 @@ namespace RT64 {
                 wr64ShaftFramebuffer = framebufferCount;
                 wr64ShaftView = skyView;
                 wr64SetCamera(skyView);
-                const auto look = wr64ShaftLook(glossCourse);
+                const auto look = wr64Volcano() > 0.0f ? Wr64VolcanoShafts : wr64ShaftLook(glossCourse);
                 // Depth is a / w + b along the camera's axis; two points tell.
                 const auto &port = draw.rspViewports[skyView];
                 const auto depthAt = [&](float z, float &w) {
@@ -2546,10 +2558,15 @@ namespace RT64 {
                     sun = hlslpp::normalize(sun * (1.0f - share) + seen * share);
                 }
                 fbParams.wr64ShaftSun = hlslpp::float4(sun, look.count);
-                fbParams.wr64ShaftLight = { look.light[0], look.light[1], look.light[2], 0.0f };
+                fbParams.wr64ShaftLight = { look.light[0], look.light[1], look.light[2], wr64Volcano() };
+                if (wr64Volcano() > 0.0f) {
+                    fbParams.wr64ShaftLight.w = wr64Volcano() + 2.0f * wr64QuakeShake(wr64LensClock()); // It throws more sparks.
+                    const auto steams = wr64Steams.nearest(float(eye.x), float(eye.z));
+                    for (size_t i = 0; i < steams.size(); ++i) fbParams.wr64Steam[i] = { steams[i][0], steams[i][1], steams[i][2], steams[i][3] };
+                }
             }
         }
-        static_assert(sizeof(fbParams) == 336 && offsetof(interop::FramebufferParams, wr64CloudRight) == 32);
+        static_assert(sizeof(fbParams) == 464 && offsetof(interop::FramebufferParams, wr64CloudRight) == 32);
         framebufferCount++;
 
         while (framebufferCount > framebufferVector.size()) {
@@ -2950,7 +2967,8 @@ namespace RT64 {
                 const auto wind = wr64WaterWind(p.curWorkload->wr64RtCourse);
                 rt->waterEdge = detailScope && !wr64RTMenuScope && wr64Shoreline(p.curWorkload->wr64RtCourse).soft ?
                     std::min(wr64ShorelineSetting.get(p.curWorkload->wr64RtCourse), 1.0f) : 0.0f;
-                const uint32_t mood = detailScope && !wr64RTMenuScope ? wr64WaterMoodIndex(p.curWorkload->wr64RtCourse) : 0u;
+                uint32_t mood = detailScope && !wr64RTMenuScope ? wr64WaterMoodIndex(p.curWorkload->wr64RtCourse) : 0u;
+                if (mood && wr64Volcano() > 0.0f) mood = 10u;
                 rt->params.waterWind = { wind[0], wind[1], float(mood), mood ? wr64WaterMoodStrength(p.curWorkload->wr64RtCourse) : 0.0f };
                 if (detailScope && rtIndex == 0 && wr64FoamWorkload != p.curWorkload->workloadId) {
                     // Interpolated presentations repeat a workload.
@@ -3102,7 +3120,7 @@ namespace RT64 {
                                 rt->rasterShadowParams.options[3] = strength;
                                 std::copy(shadowLight.toLight.begin(), shadowLight.toLight.end(), rt->rasterShadowParams.light);
                                 rt->rasterShadowParams.light[3] = 1.0f;
-                                const auto sunlight = wr64CourseSunlight(p.curWorkload->wr64RtCourse);
+                                const auto sunlight = wr64Volcano() > 0.0f ? Wr64VolcanoLight : wr64CourseSunlight(p.curWorkload->wr64RtCourse);
                                 std::copy(sunlight.sun.begin(), sunlight.sun.end(), rt->rasterShadowParams.sun);
                                 std::copy(sunlight.shade.begin(), sunlight.shade.end(), rt->rasterShadowParams.shade);
                                 rt->rasterShadowParams.sun[3] = wr64CourseLightStrength(p.curWorkload->wr64RtCourse);

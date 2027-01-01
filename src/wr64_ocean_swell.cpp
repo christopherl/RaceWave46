@@ -1,4 +1,5 @@
 #include "recomp.h"
+#include "wr64_scenery_detail.hpp"
 
 #include <algorithm>
 #include <array>
@@ -127,9 +128,14 @@ extern "C" void wr64_ocean_swell_before_step(uint8_t *rdram) {
 
 // view 1 is the second player's part of the same step.
 extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
+    if (view == 0) wr64::scenery_detail::step(rdram);
     const bool on = wanted(rdram);
-    RT64::wr64OceanWavesAuthored.store(on && word(rdram, 0x800D8170) != MarineFortress, std::memory_order_relaxed);
-    if (!on && ocean.level <= 0.0f) return;
+    static std::vector<float> surge; // The crater's, also without a sea.
+    static bool surging = false;
+    if (view == 0) surging = wr64::scenery_detail::surge(surge);
+    RT64::wr64OceanWavesAuthored.store(surging || (on && word(rdram, 0x800D8170) != MarineFortress), std::memory_order_relaxed);
+    if (!on && ocean.level <= 0.0f && !surging) return;
+    if (surging) for (auto *cells : { &ocean.height, &ocean.speed }) cells->resize(RT64::Wr64OceanSwell::Cells);
     if (const int32_t course = word(rdram, 0x800D8170); on && ocean.course != course) {
         ocean.course = course;
         ocean.coast = {};
@@ -139,14 +145,25 @@ extern "C" void wr64_ocean_swell_after_step(uint8_t *rdram, uint32_t view) {
     }
     if (view == 0) {
         ocean.level = std::clamp(ocean.level + (on ? 1.0f : -1.0f) / RampSteps, 0.0f, 1.0f);
-        findCoast(rdram);
-        ocean.sea->route(findRoute(rdram));
-        const auto &sea = ocean.sea->update(StepSeconds, real(rdram, 0x80192690 + 0x90), real(rdram, 0x80192690 + 0x98));
-        if (ocean.level > 0.0f) RT64::wr64PublishOceanFoam(ocean.sea->publishable());
+        const std::vector<float> *sea = nullptr;
+        if (ocean.sea && (on || ocean.level > 0.0f)) {
+            findCoast(rdram);
+            ocean.sea->route(findRoute(rdram));
+            sea = &ocean.sea->update(StepSeconds, real(rdram, 0x80192690 + 0x90), real(rdram, 0x80192690 + 0x98));
+        }
+        if (surging) {
+            auto foam = std::make_shared<RT64::Wr64OceanFoam>();
+            foam->cells.resize(RT64::Wr64OceanSwell::Cells);
+            const auto &white = wr64::scenery_detail::surge_foam();
+            for (size_t cell = 0; cell < foam->cells.size(); ++cell) foam->cells[cell] = uint8_t(std::lround(std::clamp(white[cell], 0.0f, 1.0f) * 255.0f));
+            foam->wind = { 0.8f, 0.6f }; foam->drift = 26.0f;
+            RT64::wr64PublishOceanFoam(std::move(foam));
+        }
+        else if (ocean.level > 0.0f) RT64::wr64PublishOceanFoam(ocean.sea->publishable());
         else RT64::wr64PublishOceanFoam({});
         const float scale = 256.0f * ocean.level * ocean.level * (3.0f - 2.0f * ocean.level);
         for (uint32_t cell = 0; cell < RT64::Wr64OceanSwell::Cells; ++cell) {
-            const float target = sea[cell] * scale;
+            const float target = (sea ? (*sea)[cell] * scale : 0.0f) + (surging ? surge[cell] * 256.0f : 0.0f);
             ocean.speed[cell] = int16_t(std::clamp(target - float(ocean.height[cell]), -32000.0f, 32000.0f));
             ocean.height[cell] = int16_t(std::clamp(target, -30000.0f, 30000.0f));
         }

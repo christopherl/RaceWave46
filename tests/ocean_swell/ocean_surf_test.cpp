@@ -188,10 +188,11 @@ static void laps(uint32_t course) {
             if (next != 1) continue;
             const int met = sea.rollersMet() - before;
             before += met; fewest = std::min(fewest, met); most = std::max(most, met);
-            if (++lap == 2) std::cout << "laps " << course << " high waves " << fewest << " to " << most << '\n';
+            if (++lap == 2) std::cout << "laps " << course << " high waves " << fewest << " to " << most << " late " << sea.rollersLate() << " of " << sea.rollersMet() << '\n';
             require(met >= 4, "at least four high waves a lap");
             require(met <= 14, "and calm water between them");
         }
+        require(sea.rollersLate() * 6 <= sea.rollersMet(), "time to go around nearly all of them");
     }
 }
 

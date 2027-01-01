@@ -64,7 +64,7 @@ struct AutomaticEntry {
 };
 struct AutomaticStorage {
     std::filesystem::path directory;
-    std::array<AutomaticEntry, 9 * 3 * 2> entries{};
+    std::array<AutomaticEntry, 10 * 3 * 2> entries{}; // The tenth course is the volcanic crater.
     Result last = Result::Ok;
 } automatic;
 
@@ -73,7 +73,7 @@ void flush_automatic();
 void save_automatic(AutomaticEntry& entry);
 
 bool valid_course(Course course) {
-    return course.index >= 0 && course.index <= 8 &&
+    return course.index >= 0 && course.index <= 9 &&
         course.difficulty >= 0 && course.difficulty <= 2;
 }
 SlotInfo info(const Run& run) {

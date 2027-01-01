@@ -15,9 +15,11 @@ float wr64VolumeNoiseAt(float3 p) {
 
 // p: kilometers that move with the wind, height in y. h: zero at the base, one at the top.
 static const bool wr64Fair = FbParams.wr64CloudShape.x > 0.0f;
+static const bool wr64Smoke = !wr64Fair && FbParams.wr64CloudShape.y > 0.0f;
 
 float wr64VolumeDensity(float3 p, float h, uint octaves) {
     if (h <= 0.0f || h >= 1.0f) return 0.0f;
+    if (wr64Smoke) p.xz = float2(p.x * 0.8f + p.z * 0.6f, (p.z * 0.8f - p.x * 0.6f) * 0.45f) * 0.75f; // Large, drawn out by the wind.
     // Broad towers and thin places.
     const float field = wr64VolumeNoiseAt(float3(wr64Fair ? float2(2.0f * p.x + p.z, 2.0f * p.z - p.x) * 0.22f : p.xz * 0.22f, 9.5f + FbParams.wr64CloudWrite.z * 0.25f));
     // Turned against the field, by whole numbers so that the wind can wrap.
@@ -37,6 +39,11 @@ float wr64VolumeDensity(float3 p, float h, uint octaves) {
         const float peak = FbParams.wr64CloudShape.y * (0.30f + 0.70f * saturate(field * 1.6f - 0.3f));
         const float heap = smoothstep(0.0f, 0.07f, h) * (1.0f - smoothstep(peak * 0.35f, peak, h));
         return saturate((shape + (field - 0.5f) * 1.20f - FbParams.wr64CloudShape.x - (1.0f - heap) * 0.45f) * 7.0f);
+    }
+    if (wr64Smoke) {
+        // Banks with torn edges and sky between them, denser as the volcano rages.
+        const float body = smoothstep(0.0f, 0.22f, h) * (1.0f - smoothstep(0.45f + 0.4f * field, 1.0f, h));
+        return saturate((shape + (field - 0.5f) * 1.50f - 0.70f + 0.045f * FbParams.wr64CloudShape.y - (1.0f - body) * 0.50f) * 4.0f);
     }
     const float top = 0.45f + 0.55f * field;
     const float body = smoothstep(0.0f, 0.30f, h) * (1.0f - smoothstep(top * 0.6f, top, h));

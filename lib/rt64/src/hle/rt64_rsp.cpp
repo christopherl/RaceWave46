@@ -6,6 +6,7 @@
 #include "common/rt64_wr64_menu_projection.h"
 #include "common/rt64_wr64_rt_preview.h"
 #include "common/rt64_wr64_sky_bracket.h"
+#include "common/rt64_wr64_bats.h"
 #include "common/rt64_wr64_wind.h"
 
 #include <cassert>
@@ -873,15 +874,36 @@ namespace RT64 {
         readExtendedVertexSegment<3, vertexSize>(rdramAddress, dstIndex, dstMax, globalIndex, G_EX_VERTEX_POSITION, posFloats);
         readExtendedVertexSegment<3, vertexSize>(rdramAddress, dstIndex, dstMax, globalIndex, G_EX_VERTEX_VELOCITY, velFloats);
 
+        static Wr64WindClock wr64MotionClock;
+        const auto wr64Tick = [&]() {
+            wr64MotionClock.advance(state->workloadId + 1, uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count()));
+        };
+        if (wr64BatMoves(vertices[dstIndex].flag, segmentedAddress)) {
+            const auto colony = wr64Bats.get();
+            wr64Tick();
+            wr64Bats.tick(wr64MotionClock.now());
+            for (uint32_t i = dstIndex; colony && i < dstMax; i++) {
+                if (!wr64BatMoves(vertices[i].flag, segmentedAddress)) continue;
+                const uint32_t bat = (vertices[i].flag >> 5U) & 63U;
+                const std::array<float, 3> roost = { float(vertices[i].x), float(vertices[i].y), float(vertices[i].z) };
+                const auto now = wr64BatCorner(*colony, vertices[i].flag, roost, wr64Bats.flown(bat, wr64MotionClock.now()));
+                const auto before = wr64BatCorner(*colony, vertices[i].flag, roost, wr64Bats.flown(bat, wr64MotionClock.before()));
+                const size_t first = size_t(globalIndex + (i - dstIndex)) * 3;
+                for (size_t axis = 0; axis < 3; axis++) {
+                    posFloats[first + axis] += now[axis] - roost[axis];
+                    velFloats[first + axis] += now[axis] - before[axis];
+                }
+            }
+        }
         for (uint32_t i = dstIndex; i < dstMax; i++) {
             if (!wr64WindMoves(vertices[i].flag, segmentedAddress)) continue;
             uint32_t course = 0;
             std::memcpy(&course, state->RDRAM + 0xD8170, sizeof(course));
             const float force = wr64WindSetting.get(course) * wr64WindForce(course);
             if (force <= 0.0f) break;
-            static Wr64WindClock clock;
-            clock.advance(state->workloadId + 1, uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count()));
+            wr64Tick();
+            const Wr64WindClock &clock = wr64MotionClock;
             // The renderer fills in the pictures between two steps by the velocity.
             const auto now = wr64WindOffset(vertices[i].flag, vertices[i].x, vertices[i].y, vertices[i].z, clock.now(), force);
             const auto before = wr64WindOffset(vertices[i].flag, vertices[i].x, vertices[i].y, vertices[i].z, clock.before(), force);

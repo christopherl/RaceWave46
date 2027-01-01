@@ -1,3 +1,4 @@
+#include "wr64_crater_menu.hpp"
 #include "wr64_diagnostic_policy.h"
 #include "wr64_ghost_native.h"
 #include "wr64_ghost.hpp"
@@ -75,7 +76,8 @@ void put_vector(uint8_t* rdram,std::uint32_t address,Vec3 v) {
     put_float(rdram,address,v.x);put_float(rdram,address+4,v.y);put_float(rdram,address+8,v.z);
 }
 Course course(uint8_t* rdram) {
-    return {int(word(rdram,0x800D8170)),int(word(rdram,0x801CB338)),MEM_H(0,guest(0x800DAB68))!=0};
+    const int index=int(word(rdram,0x800D8170));
+    return {index==4 && wr64::crater::selected.load(std::memory_order_relaxed) ? 9 : index,int(word(rdram,0x801CB338)),MEM_H(0,guest(0x800DAB68))!=0};
 }
 bool eligible(uint8_t* rdram) {
     // A native attract demonstration can share game_stat=1. Require the live

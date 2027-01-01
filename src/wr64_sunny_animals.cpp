@@ -1,3 +1,4 @@
+#include "wr64_scenery_detail.hpp"
 #include "wr64_sunny_animals.hpp"
 #include "wr64_sunny_animals_load.hpp"
 #include "wr64_sunny_detail.hpp"
@@ -73,6 +74,11 @@ void noteOnce(uint32_t bit, const char* stage, uint8_t* rdram, uint32_t cursor, 
 }
 
 extern "C" uint32_t wr64_sunny_animals_replay(uint8_t* rdram, recomp_context* ctx) {
+    if (ctx && rdram && wr64::scenery_detail::cratered.load(std::memory_order_relaxed)) { // Neither ducks nor fish by the lava.
+        capture = {};
+        ctx->r2 = ctx->r4;
+        return 1;
+    }
     if (!ctx || !rdram || !wr64_sunny_animals_ready(rdram)) {
         capture = {};
         return 0;

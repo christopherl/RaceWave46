@@ -23,7 +23,7 @@ namespace RT64 {
     // need the height difference of a cell between two game frames.
     inline constexpr uint32_t wr64WaveRangeMode(uint32_t mode) { return mode <= 2U ? mode : 0U; }
     inline constexpr int32_t wr64WaveRangeRings(uint32_t mode) {
-        return mode == 2U ? 40 : mode == 1U ? 26 : 0;
+        return mode == 2U ? 48 : mode == 1U ? 26 : 0;
     }
     inline std::atomic<uint32_t> wr64WaveRangeSetting{0U};
     inline void setWr64WaveRangeMode(uint32_t mode) {
@@ -158,6 +158,7 @@ namespace RT64 {
                 });
                 forEach(extent, [&](int32_t q, int32_t r, size_t cell) {
                     static constexpr int32_t neighbours[6][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}};
+                    if (source[cell]) { force[cell] = 0.0f; return; } // Known, not to be worked out.
                     float sum = 0.0f;
                     for (const auto &n : neighbours) if (wr64OceanRing(q + n[0], r + n[1]) <= extent) {
                         const float other = height[Wr64OceanField::cell(column + q + n[0], row + r + n[1])];
@@ -166,6 +167,7 @@ namespace RT64 {
                     force[cell] = sum;
                 });
                 forEach(extent, [&](int32_t q, int32_t r, size_t cell) {
+                    if (source[cell] && extent - wr64OceanRing(q, r) >= SpongeRings) return;
                     velocity[cell] += force[cell];
                     height[cell] = std::clamp(height[cell] + velocity[cell], -127.0f, 127.0f);
                     velocity[cell] *= damping;
@@ -202,7 +204,8 @@ namespace RT64 {
             field->serial = serial; field->extent = extent; field->nativeRings = nativeRings;
             field->column = column; field->row = row;
             field->height.assign(size_t(2 * extent + 1) * size_t(2 * extent + 1), 0.0f);
-            const float fadeStart = float(nativeRings + extent) * 0.5f;
+            // High waves have to be seen in time, so the surface flattens late.
+            const float fadeStart = std::max(float(nativeRings + extent) * 0.5f, float(extent) - 9.0f);
             forEach(extent, [&](int32_t q, int32_t r, size_t cell) {
                 const float t = std::clamp((float(wr64OceanRing(q, r)) - fadeStart) / (float(extent) - fadeStart), 0.0f, 1.0f);
                 float value = height[cell];

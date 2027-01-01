@@ -20,7 +20,7 @@ std::string describe(const SlotInfo& info) {
     if (!info.available) return "Empty";
     constexpr std::array courses = {"Dolphin Park", "Sunny Beach", "Sunset Bay",
         "Marine Fortress", "Drake Lake", "Port Blue", "Twilight City",
-        "Southern Island", "Glacier Coast"};
+        "Southern Island", "Glacier Coast", "Volcanic Crater"};
     const char* course = info.course.index >= 0 && info.course.index < int(courses.size())
         ? courses[info.course.index] : "Unknown course";
     constexpr std::array levels = {"Normal", "Hard", "Expert"};

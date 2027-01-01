@@ -147,6 +147,12 @@ void wr64WaterMood(int mood, Wr64WaterDetail detail, float2 p, float3 n, float3 
             cover = lerp(cover, 1.0f, here);
         }
     }
+    else if (mood == 10) { // The volcanic crater: black water, embers on its waves.
+        body = float3(0.016f, 0.012f, 0.014f) + light * float3(0.25f, 0.125f, 0.10f);
+        share = 0.76f;
+        cover = lerp(alpha.a, 1.0f, 0.62f);
+        glow = wr64MoodLamps(wr64Camera.xyz - v * range, n, slope, v) + crest * facing * float3(0.10f, 0.025f, 0.008f);
+    }
     else return;
     color.rgb = lerp(color.rgb, body, share) + glow;
     // Added light shows as light, also where the water is nearly clear.

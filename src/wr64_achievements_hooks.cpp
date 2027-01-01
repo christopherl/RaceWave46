@@ -1,5 +1,6 @@
 #include "wr64_achievements_native.hpp"
 #include "wr64_achievements.hpp"
+#include "wr64_crater_menu.hpp"
 
 #include <cstdio>
 #include <string_view>
@@ -36,5 +37,7 @@ void game_initialized(std::span<const std::uint8_t> rom) {
 // Invoked by the native scheduler's VI-message branch, not the asynchronous
 // host VI callback or an interpolated presentation. Guest RAM is stable here.
 extern "C" void wr64_achievements_native_frame(std::uint8_t* rdram) {
+    // To the game the crater is Drake Lake; nobody may earn that course's awards on it.
+    if (wr64::crater::selected.load(std::memory_order_relaxed)) return;
     wr64::achievements::native_frame(rdram);
 }

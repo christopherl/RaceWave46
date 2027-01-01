@@ -6,6 +6,8 @@
 #include <iostream>
 #include <vector>
 
+#include <filesystem>
+namespace ultramodern { std::filesystem::path get_save_file_path() { return {}; } }
 extern "C" void wr64_course_start_pads(uint8_t *ram);
 
 static void require(bool value, const char *message) {
@@ -14,7 +16,7 @@ static void require(bool value, const char *message) {
 
 int main() {
     using wr64::course_start::find;
-    require(find("marine") == 4 && find("Sunset Bay") == 2 && find("dolphin") == 0 && find("southern_island") == 8, "names");
+    require(find("marine") == 4 && find("Sunset Bay") == 2 && find("dolphin") == 0 && find("southern_island") == 8 && find("Volcanic Crater") == 9, "names");
     require(find("sun") == -1 && find("") == -1 && find("nowhere") == -1, "ambiguous and unknown names");
 
     std::vector<uint8_t> ram(0x800000);

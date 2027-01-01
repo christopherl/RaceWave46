@@ -294,7 +294,7 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
             resultColor.rgb = dot(dry, float3(0.3f, 0.5f, 0.2f)) * shade * float3(0.90f, 1.0f, 1.05f);
         [branch] if (skyU != 0.0f && skyU > WR64_SKY_BACKDROP) resultColor.rgb += wr64StormGap(vertexUV, float2(skyU - 0.5f, instanceRDPParams[instanceIndex].wr64SkyV));
     }
-    [branch] if (skyU == WR64_SKY_BACKDROP && FbParams.wr64CloudShown == 1.0f)
+    [branch] if (skyU == WR64_SKY_BACKDROP && FbParams.wr64CloudShown > 0.0f && FbParams.wr64CloudShown < 1.5f)
         resultColor.rgb = wr64VolumeSky(wr64VolumeView(vertexPosition.xy), resultColor.rgb);
     else [branch] if (volumeLayer)
         resultColor = wr64VolumeLayer(wr64VolumeView(vertexPosition.xy), resultColor.a);

@@ -36,7 +36,8 @@ namespace interop {
         float4 wr64ShaftEye; // The camera, and how strong.
         float4 wr64ShaftDepth; // Depth is x over distance plus y; the water's height; seconds.
         float4 wr64ShaftSun; // Toward it; how many gaps stand around it.
-        float4 wr64ShaftLight;
+        float4 wr64ShaftLight; // In w how angry the volcano is; see rt64_wr64_volcano.h.
+        float4 wr64Steam[8]; // Where lava meets the water, and how much steam.
     };
 #ifdef HLSL_CPU
 };

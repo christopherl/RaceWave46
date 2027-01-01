@@ -317,7 +317,7 @@ bool wr64SkyColor(float3 direction, out float4 color, out Wr64SkyLookupDiagnosti
     bool backgroundHit = wr64FanColor(wr64SkyBackdrop, wr64SkyBackdropCamera.xyz, direction, backdrop);
     // Native draw order: background, physical celestial bodies, then clouds.
     bool celestialHit = wr64CelestialColor(direction, backdrop);
-    [branch] if (FbParams.wr64CloudShown == 1.0f) {
+    [branch] if (FbParams.wr64CloudShown > 0.0f && FbParams.wr64CloudShown < 1.5f) {
         diagnostic = (Wr64SkyLookupDiagnostic)0;
         color = float4(wr64VolumeSky(direction, backdrop.rgb), 1.0f);
         return true;

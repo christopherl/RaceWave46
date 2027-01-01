@@ -10,4 +10,5 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
     z.writestr('mod.json', json.dumps(mod, indent=2))
     for base, _, names in os.walk(src):
         for n in sorted(names):
+            if n.endswith('.png'): continue  # Previews.
             p = os.path.join(base, n); z.write(p, os.path.relpath(p, src))

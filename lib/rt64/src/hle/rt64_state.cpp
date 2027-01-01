@@ -32,6 +32,7 @@
 #include "common/rt64_wr64_water_roundness.h"
 #include "common/rt64_wr64_cloud_coverage_integration.h"
 #include "common/rt64_wr64_volume_cloud_clock.h"
+#include "common/rt64_wr64_volcano.h"
 #include "common/rt64_wr64_spray.h"
 #include "common/rt64_wr64_picture_look.h"
 #include "common/rt64_wr64_sky_detail.h"
@@ -1033,12 +1034,17 @@ namespace RT64 {
 
                     shaderDesc.colorCombiner = callDesc.colorCombiner;
                     if (wr64SkyCourse == 4u && callDesc.otherMode.L == 0x005049D8u && callDesc.colorCombiner.L == 0xFCFF99FFu &&
-                        callDesc.colorCombiner.H == 0xFF327F3Fu && wr64WaterMoodStrength(wr64SkyCourse) > 0.0f) {
+                        callDesc.colorCombiner.H == 0xFF327F3Fu && (wr64WaterMoodStrength(wr64SkyCourse) > 0.0f || wr64Volcano() > 0.0f)) {
                         // Drake Lake's own morning mist are billboards in the white of
                         // their vertices, which would glare over the dark water of the
                         // mood. Color from PRIM instead of SHADE and alpha less ENV let
                         // it be toned further below.
                         shaderDesc.colorCombiner.H = 0xFF327F3Fu ^ ((7u << 15) | (7u << 6) | (2u << 12) | (2u << 3));
+                        // No morning over the lagoon of the volcano: alpha times nothing.
+                        if (wr64Volcano() > 0.0f) {
+                            shaderDesc.colorCombiner.L = 0xFCFF99FFu ^ (3u << 9);
+                            shaderDesc.colorCombiner.H = 0xFF327F3Fu ^ (3u << 18);
+                        }
                     }
                     shaderDesc.otherMode = callDesc.otherMode;
                     shaderDesc.flags = {};
@@ -1255,8 +1261,8 @@ namespace RT64 {
                         wr64RainShown = true;
                         wr64ShowRain(wr64RainHere, wr64LensClock());
                     }
-                    if (wr64Sky && wr64Storm <= 0.0f && workload.drawData.rdpParams.back().wr64SkyU == -1.0e9f && wr64VolumeCloudSetting.get(wr64SkyCourse)) {
-                        workload.wr64VolumeClouds = 2;
+                    if (wr64Sky && wr64Storm <= 0.0f && workload.drawData.rdpParams.back().wr64SkyU == -1.0e9f && (wr64VolumeCloudSetting.get(wr64SkyCourse) || wr64Volcano() > 0.0f)) {
+                        workload.wr64VolumeClouds = wr64Volcano() > 0.0f ? 3 : 2;
                         workload.wr64VolumeFlash = { wr64Flash, std::sin(wr64BoltAzimuth), std::cos(wr64BoltAzimuth) };
                     }
                     if (wr64Storm > 0.0f) {
@@ -1296,7 +1302,7 @@ namespace RT64 {
                         mist.primColor.z = 1.0f - 0.32f * mood;
                         mist.envColor.w = 0.24f * mood;
                     }
-                    else if (wr64SkyCourse == 4u && proj.type == Projection::Type::Perspective && !wr64Sky && desc.otherMode.zUpd()) {
+                    else if (wr64SkyCourse == 4u && wr64Volcano() <= 0.0f && proj.type == Projection::Type::Perspective && !wr64Sky && desc.otherMode.zUpd()) {
                         // Drake Lake's own haze is nearly white and made for its pale
                         // water. Over the dark water of the mood it takes a cooler gray.
                         const float mood = wr64WaterMoodStrength(wr64SkyCourse);

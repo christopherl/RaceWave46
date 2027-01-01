@@ -1,4 +1,6 @@
 #include "wr64_course_start.hpp"
+#include "wr64_crater.hpp"
+#include "wr64_crater_menu.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -23,6 +25,7 @@ constexpr uint32_t TitlePage = 0x802C6EE0, TitleRows = 0x802C6F0C; // While the 
 constexpr uint32_t CourseOpen = 0x802C7558, DifficultyOpen = 0x802C757C; // While Course Select is loaded.
 
 constexpr uint32_t TwilightCity = 6;
+constexpr int DrakeLake = 3, Crater = 9; // Rows; to the game the crater is Drake Lake.
 
 // A press every `period` reads of the controllers, about 20 a second.
 uint16_t press(int age, int first, int period, uint16_t button) {
@@ -42,22 +45,26 @@ std::string plain(std::string_view text) {
 namespace wr64::course_start {
 int find(std::string_view name) {
     static constexpr const char *Names[] = { "dolphinpark", "sunnybeach", "sunsetbay", "drakelake",
-        "marinefortress", "portblue", "twilightcity", "glaciercoast", "southernisland" };
+        "marinefortress", "portblue", "twilightcity", "glaciercoast", "southernisland", "volcaniccrater" };
     const std::string wanted = plain(name);
     int found = -1;
-    if (!wanted.empty()) for (int row = 0; row < 9; ++row) {
+    if (!wanted.empty()) for (int row = 0; row < 10; ++row) {
         if (std::string_view(Names[row]).substr(0, wanted.size()) != wanted) continue;
         if (found >= 0) return -1;
         found = row;
     }
     return found;
 }
-void request(int row) { requested.store(row); }
+void request(int row) {
+    wr64::crater::selected.store(row == Crater);
+    requested.store(row == Crater ? DrakeLake : row);
+}
 }
 
 // Runs after the game has read the controllers and before it looks at them.
 extern "C" void wr64_course_start_pads(uint8_t *ram) {
     const int row = requested.load(std::memory_order_relaxed);
+    wr64::crater::menu_tick(ram, row >= 0);
     if (row < 0) return;
     static int32_t screen = -1, page = -1;
     static int age = 0;

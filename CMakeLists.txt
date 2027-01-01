@@ -268,6 +268,9 @@ add_executable(WaveRace64Recompiled
     src/wr64_rider_detail.cpp
     src/wr64_scenery_geometry.cpp
     src/wr64_scenery_detail.cpp
+    src/wr64_crater.cpp
+    src/wr64_crater_menu.cpp
+    src/wr64_crater_menu_draw.cpp
     src/wr64_ultrawide.cpp
     src/wr64_menu_layout.cpp
     src/wr64_watercraft_preview.cpp
